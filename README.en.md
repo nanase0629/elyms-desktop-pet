@@ -4,7 +4,7 @@
 
 ![Elyms waving from the desktop](docs/media/companion.webp)
 
-Invite Elyms from *Neverness to Everness* onto your Windows desktop. Give her swing a push, pick her up, or leave her perched on the taskbar. A thought from an earlier conversation can turn into a message from her later in the day. This is an unofficial 2D fan project. The app interface and character dialogue are primarily in Simplified Chinese.
+Elyms Desktop Pet is a 2D Windows companion based on Elyms from *Neverness to Everness*. It supports real-time text chat and long-term memory, and Elyms can start conversations on her own. With a vision model, she can capture the window of an app you’ve approved and answer questions about what’s on screen. In chat, you can set one-time or recurring reminders and check the weather through MCP tools. Connect Codex to delegate tasks, check their progress, and retrieve the results. The project supports both local models and third-party model APIs.
 
 ## Spend a little time with her
 
@@ -20,6 +20,8 @@ Invite Elyms from *Neverness to Everness* onto your Windows desktop. Give her sw
 Click Elyms to open the shortcuts on the left. The panel on the right shows how a reminder added through chat appears alongside recurring events.
 
 ## Run it on Windows
+
+The app interface and character dialogue are primarily in Simplified Chinese.
 
 Use 64-bit Windows with .NET Framework 4.8 or 4.8.1 and Node.js 24.9 or later with npm. Clone the repository or extract its ZIP, then open PowerShell in the project root.
 
