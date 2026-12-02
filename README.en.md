@@ -6,20 +6,50 @@
 
 Elyms Desktop Pet is a 2D Windows companion based on Elyms from *Neverness to Everness*. It supports real-time text chat and long-term memory, and Elyms can start conversations on her own. With a vision model, she can capture the window of an app you’ve approved and answer questions about what’s on screen. In chat, you can set one-time or recurring reminders and check the weather through MCP tools. Connect Codex to delegate tasks, check their progress, and retrieve the results. The project supports both local models and third-party model APIs.
 
-## Spend a little time with her
+## 🧭 Features
 
-![Three motions rendered by the pet: riding a swing, playing with a bubble and sitting on the taskbar](docs/media/interactions.webp)
+| Feature | How to use it |
+| --- | --- |
+| 💬 Real-time chat | Ask a question or reply to a message Elyms started. Long conversations are summarized to keep the context manageable. |
+| 👁️ Window capture | Bring an approved app to the foreground and choose **看一眼** (Take a look) to ask about its contents. A vision model also supports optional proactive observation. |
+| 📓 Journal and profile | Revisit conversations and unfinished topics in the companion journal. In the profile, you can check where a preference came from, edit it, or delete it. |
+| ⏰ Reminders | Ask “Remind me to bring my camera in 20 minutes” or “Remind me to rest my eyes every 20 minutes.” Pause or delete either reminder from the panel. |
+| 🧰 MCP tools | Ask “What’s the weather in Dongguan today?” or “What time is it in Tokyo?” The model uses the conversation to decide when to call a tool. You can also connect your own MCP servers. |
+| 🤖 Codex tasks | Once Codex is connected, delegate a task in chat, check its progress, and retrieve the result. |
 
-- **Play on the desktop.** Drag Elyms to pick her up. Move the pointer side to side to push the swing. She can wander nearby, lean against the screen edge, or sit on the taskbar. Her size is adjustable.
-- **Pick up a conversation.** Open chat or reply to her latest speech bubble. Long conversations are condensed for context. The companion journal keeps conversation snippets and unfinished topics. You can edit or delete preferences in her notes about you.
-- **Ask her to take a look.** Choose which applications she may observe. Bring one to the foreground and ask about its window using an image-capable model. You can enable proactive observation or switch to quiet mode.
-- **Set reminders and use tools.** Ask her to remind you to look into the distance every twenty minutes. Pause or delete it from the reminder panel. She can also call time, weather and configured MCP tools. An optional Codex integration lets her delegate a task, check its progress and fetch the result.
+## 🎬 Feature demos
 
-<img src="docs/media/quick-actions.png" alt="Six shortcuts beside the character" width="46%"> <img src="docs/media/reminders.png" alt="Sample one-off and recurring reminders in the reminder panel" width="46%">
+### Reading a note from an approved window
 
-Click Elyms to open the shortcuts on the left. The panel on the right shows how a reminder added through chat appears alongside recurring events.
+The demo window shows a note about meeting at the antique shop. Asked what time the note gives, the local vision model reads **20:00** and displays it in Elyms’s speech bubble.
 
-## Run it on Windows
+![Window capture demo showing Elyms reading the meeting time and replying 20:00](docs/media/window-vision.gif)
+
+### From a conversation to a saved preference
+
+These screenshots follow one remark through chat, the journal, and the user profile. The player mentions liking to photograph shop signs. The journal keeps the exchange, and **查看依据** (View source) in the profile reveals the remark behind the saved preference.
+
+![Chat, journal, and profile screens showing a preference for photographing shop signs and the message it came from](docs/media/chat-memory.gif)
+
+<details>
+<summary>🎛️ Quick actions and the reminder panel</summary>
+
+Click Elyms to open six shortcuts. The reminder panel lists both one-time and recurring reminders, with controls to pause or delete each one.
+
+<img src="docs/media/quick-actions.png" alt="Six shortcuts beside Elyms" width="46%"> <img src="docs/media/reminders.png" alt="One-time and recurring reminders with pause and delete controls" width="46%">
+
+</details>
+
+<details>
+<summary>🎞️ Desktop interactions in motion</summary>
+
+![Three desktop animations showing Elyms riding a swing, playing with a bubble, and sitting on the taskbar](docs/media/interactions.webp)
+
+Move the pointer side to side to push the swing, or drag Elyms to reposition her. You can adjust her size in settings.
+
+</details>
+
+## 🚀 Run it on Windows
 
 The app interface and character dialogue are primarily in Simplified Chinese.
 
@@ -46,10 +76,10 @@ $py = '.\dist\local-model\runtime\Scripts\python.exe'
 
 Select **本地部署** (local mode) in model settings. The first inference request starts the service on `127.0.0.1:11441`. You can switch back to the provider API in the same panel.
 
-## Where your data goes
+## 🔒 Data and privacy
 
 Settings, journal entries and profile notes live under `%LOCALAPPDATA%\ElymsFrame` for the current Windows user. Windows DPAPI protects the saved API key. Local mode runs model inference on your machine. In API mode, the selected provider receives the messages, context and approved images needed for a turn. Weather queries send the requested location to Open-Meteo. External MCP tools and Codex jobs use their configured services and workspace.
 
-## Source and licensing
+## 📄 Source and licensing
 
 `src/` contains the C# desktop app, `assets/` the animation resources, `harness/` the dialogue and tool loop, and `local/` the local vision-model server. The original code and documentation text are MIT-licensed. The game and character designs belong to their respective rights holders. Character artwork and previews are covered separately in the notices. [MIT license](LICENSE) · [Artwork and third-party notices](NOTICE.md)
