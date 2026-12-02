@@ -6,6 +6,8 @@
 
 Elyms Desktop Pet is a 2D Windows companion based on Elyms from *Neverness to Everness*. It supports real-time text chat and long-term memory, and Elyms can start conversations on her own. With a vision model, she can capture the window of an app you’ve approved and answer questions about what’s on screen. In chat, you can set one-time or recurring reminders and check the weather through MCP tools. Connect Codex to delegate tasks, check their progress, and retrieve the results. The project supports both local models and third-party model APIs.
 
+🎬 [Download the full demo video (MP4, 1080p, 1 min 38 sec)](https://github.com/nanase0629/elyms-desktop-pet/releases/download/desktop-pet-showcase/elyms-desktop-pet-showcase-1080p.mp4) · On-screen text is in Simplified Chinese.
+
 ## 🧭 Features
 
 | Feature | How to use it |

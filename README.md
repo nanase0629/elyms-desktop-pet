@@ -6,6 +6,8 @@
 
 本项目是一款以《异环》角色曳尔沐为原型的 Windows 2D 桌宠，支持实时文字对话、长期记忆和主动聊天。接入视觉模型后，桌宠可以捕捉已授权应用的窗口画面，根据屏幕内容回答问题。用户可以通过对话设置一次性或重复提醒、调用 MCP 工具查询天气，也可以在配置 Codex 后委派任务、查看进度和获取结果。桌宠支持本地模型和第三方模型 API。
 
+🎬 [下载完整演示视频（MP4，1080p，1 分 38 秒）](https://github.com/nanase0629/elyms-desktop-pet/releases/download/desktop-pet-showcase/elyms-desktop-pet-showcase-1080p.mp4)
+
 ## 🧭 功能一览
 
 | 功能 | 用法 |
