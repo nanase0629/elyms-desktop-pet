@@ -44,7 +44,7 @@ jobs:
           using System;
           using System.Runtime.InteropServices;
           public static class PetWindow {
-            [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls,string title);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(IntPtr cls,string title);
             [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
             [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window,out uint pid);
             [DllImport("user32.dll")] public static extern bool PostThreadMessage(uint thread,uint message,IntPtr w,IntPtr l);
@@ -55,7 +55,7 @@ jobs:
             $end = [DateTime]::UtcNow.AddSeconds(45)
             do {
               Start-Sleep -Milliseconds 250
-              $w = [PetWindow]::FindWindow($null,'Elyms pet')
+              $w = [PetWindow]::FindWindow([IntPtr]::Zero,'Elyms pet')
               [uint32]$owner = 0
               $thread = [PetWindow]::GetWindowThreadProcessId($w,[ref]$owner)
               $visible = $owner -eq $pet.Id -and [PetWindow]::IsWindowVisible($w)
