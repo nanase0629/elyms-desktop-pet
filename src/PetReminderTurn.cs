@@ -42,7 +42,7 @@ internal sealed partial class CompanionCoach
                         string ticket,reason;Action<long,long> account;
                         if(!BeginAutomatic(tariff,out ticket,out account,out reason))break;
                         reflectionDispatched=true;
-                        string candidate=await CompanionApi.WriteReminder(config,batch,rejected,mine.Token,account,i);
+                        string candidate=await CompanionApi.WriteReminderStyled(config,batch,rejected,mine.Token,account,i,memory.VoiceGuidance());
                         if(PetReminders.Suitable(batch,candidate) && !PetForecast.HasClaim(batch.Aggregate(candidate,(rest,e)=>rest.Replace(e.Subject,"")))){line=candidate;break;}
                         rejected=candidate??"";
                     }
@@ -72,8 +72,10 @@ internal sealed partial class CompanionCoach
 
 public static partial class CompanionApi
 {
-    internal static async Task<string> WriteReminder(CompanionConfig cfg,PetReminders.Entry[] due,string rejected,
-        CancellationToken token,Action<long,long> usage,int attempt)
+    internal static Task<string> WriteReminder(CompanionConfig cfg,PetReminders.Entry[] due,string rejected,
+        CancellationToken token,Action<long,long> usage,int attempt){return WriteReminderStyled(cfg,due,rejected,token,usage,attempt,"");}
+    internal static async Task<string> WriteReminderStyled(CompanionConfig cfg,PetReminders.Entry[] due,string rejected,
+        CancellationToken token,Action<long,long> usage,int attempt,string voice)
     {
         string[] recent=due.SelectMany(e=>e.Recent).Distinct().ToArray();
         string[] approaches={"用短句直接邀请他。","可以是一个很轻的小提议，用问句收尾。","从你希望他做的那个动作起头。","用一句有点俏皮的建议。","像是在商量一次小小的暂停。","说得干脆一点。"};
@@ -88,6 +90,7 @@ public static partial class CompanionApi
         if(attempt>0)content="现在提醒我"+String.Join("，还要",due.Select(e=>e.Subject))+"。你在喊对方去做这件事。请写一句给对方的简短提醒，原样用到"+anchors+"。"+
             (recent.Length==0?"":"不要照抄上次的「"+recent[0]+"」。")+
             (attempt==2?"用简短邀请的口吻，一句话包含所有事项。":"");
+        content+=voice;
         bool structured=cfg.LocalMode && attempt!=1;
         var body=new Dictionary<string,object>{{"model",cfg.Model},{"stream",false},{"messages",new[]{
             new{role="system",content=system+(structured?"输出 JSON，reply 写一句中文台词。":"只给一两句中文台词。")},new{role="user",content=content}}}};

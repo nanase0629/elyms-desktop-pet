@@ -6,6 +6,18 @@ using System.Windows.Forms;
 
 internal static class PetDialogTheme
 {
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window,int command);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    internal static void RevealUtility(Form form)
+    {
+        if(!form.Visible)form.Show();
+        if(form.WindowState==FormWindowState.Minimized)ShowWindow(form.Handle,9);
+        if(!IsWindowVisible(form.Handle))ShowWindow(form.Handle,5);
+        form.BringToFront();
+        if(TargetWindow.CoveredByTopmost(form.Handle,form.PointToScreen(new Point(form.ClientSize.Width/2,form.ClientSize.Height/2))))
+            form.TopMost=true;
+        form.BringToFront();form.Activate();
+    }
     internal static readonly Color Ground=Color.FromArgb(25,25,35),Rail=Color.FromArgb(33,32,46),
         Surface=Color.FromArgb(40,39,55),Hover=Color.FromArgb(56,52,73),Selected=Color.FromArgb(67,58,91),
         Line=Color.FromArgb(66,62,81),Ink=Color.FromArgb(245,240,251),Muted=Color.FromArgb(192,184,205),

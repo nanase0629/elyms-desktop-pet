@@ -296,6 +296,44 @@ internal sealed class PetActions : IDisposable
     {
         return PetArt.Companion(sprites[mode==1?2:mode==2?3:0],sprites[1],size.Width,size.Height,frame,mode,faceLeft,-1);
     }
+    private Size strandMapSize;
+    private bool strandMapMirror,strandMapFacing;
+    private byte[] strandRestMap;
+    private byte[] wrapRestMap;
+    private readonly PetDateArt dateArt=new PetDateArt();
+    internal int DateGestureDuration(DateGesture gesture){ return dateArt.DurationOf(gesture); }
+    internal Bitmap DrawDateGesture(DateGesture gesture,int age,Size size,Image[] sprites,bool faceLeft,double frame){
+        return dateArt.Draw(gesture,age,size,sprites,faceLeft,frame);
+    }
+    private Size wrapMapSize;
+    private bool wrapMapMirror,wrapMapFacing;
+    internal void DrawWrappingGloves(Graphics g,ChristmasWrap pose){park.Puppet.WrappingGloves(g,pose);}
+    internal Bitmap DrawWrapping(ChristmasWrap pose,Size size,bool mirror,Image[] sprites,bool faceLeft,double frame){
+        var body=park.Puppet.WrapBody(pose,size,mirror);
+        float ink=ChristmasWrap.Ease(pose.Age,0,500)*(1-ChristmasWrap.Ease(pose.Age,ChristmasWrap.ReturnPose,ChristmasWrap.SeatStart));
+        if(ink>=1)return body;
+        using(body)
+        using(var rest=Rest(sprites,size,faceLeft,frame,0)){
+            if(ink<=0)return (Bitmap)rest.Clone();
+            if(wrapRestMap==null || size!=wrapMapSize || mirror!=wrapMapMirror || faceLeft!=wrapMapFacing){
+                wrapRestMap=PetTransitions.MatchScenes(rest,body);wrapMapSize=size;wrapMapMirror=mirror;wrapMapFacing=faceLeft;
+            }
+            return PetTransitions.BetweenMapped(rest,body,ink,wrapRestMap,0);
+        }
+    }
+    internal Bitmap DrawChristmasStrand(int age,Size size,bool mirror,int color,Image[] sprites,bool faceLeft,double frame){
+        Bitmap figure=park.DrawStrand(age,size,mirror,color);
+        if(age<=ChristmasStrand.SettledAt)return figure;
+        using(figure)
+        using(var rest=Rest(sprites,size,faceLeft,frame,0)){
+            if(strandRestMap==null || strandMapSize!=size || strandMapMirror!=mirror || strandMapFacing!=faceLeft){
+                strandRestMap=PetTransitions.MatchScenes(figure,rest);
+                strandMapSize=size;strandMapMirror=mirror;strandMapFacing=faceLeft;
+            }
+            float t=PetEdgeTravel.Rise(age,ChristmasStrand.SettledAt,ChristmasStrand.Duration-35);
+            return t>=1?(Bitmap)rest.Clone():PetTransitions.BetweenMapped(figure,rest,t,strandRestMap,0);
+        }
+    }
     internal Bitmap DrawLive(int id,int elapsed,Image[] sprites,Size size,bool faceLeft,double frame,int mode)
     {
         return DrawClip(id,elapsed,sprites,size,faceLeft,frame,mode,true);
@@ -541,6 +579,7 @@ internal sealed class PetActions : IDisposable
     public void Dispose()
     {
         EdgeArt.Dispose();
+        dateArt.Dispose();
         sea.Dispose();
         game.Dispose();
         wall.Dispose();

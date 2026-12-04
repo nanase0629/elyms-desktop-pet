@@ -11,7 +11,9 @@ using System.Windows.Forms;
 internal sealed class PetConversationForm : Form
 {
     public event Action<string> Submitted;
-    public event Action LookRequested, QuietRequested;
+    public event Action LookRequested, QuietRequested, EndRegionRequested;
+    internal event Action<string,bool,string> InitiativeFeedback;
+    private bool regionActive;
 
     private static readonly Color Night=PetDialogTheme.Ground,Ink=PetDialogTheme.Ink,Muted=PetDialogTheme.Muted,
         Iris=PetDialogTheme.Lavender,Ice=PetDialogTheme.Blush;
@@ -26,6 +28,7 @@ internal sealed class PetConversationForm : Form
     private readonly Icon windowIcon;
     private readonly ToolTip tips = new ToolTip();
     private readonly Button send, look;
+    internal bool PixelSkin;
     private readonly Font bodyFont, nameFont, chineseBodyFont, chineseNameFont, titleFont, uiFont, smallFont;
     private readonly TableLayoutPanel layout, heading, composer;
     private readonly Panel historyPanel, inputFrame;
@@ -58,6 +61,7 @@ internal sealed class PetConversationForm : Form
     {
         public string Name, Text;
         public int Start;
+        public bool Initiative, ScreenDerived;
         public float Left,Width;
         public int Characters { get { return Name.Length + Text.Length + 2; } }
     }
@@ -246,6 +250,7 @@ internal sealed class PetConversationForm : Form
         transcript.WordWrap=true; transcript.ScrollBars=RichTextBoxScrollBars.Vertical; transcript.ShortcutsEnabled=true;
         transcript.HandleCreated+=delegate {SetWindowTheme(transcript.Handle,"DarkMode_Explorer",null);};
         transcript.Tint=PaintSpeechShapes;
+        transcript.MouseUp+=ShowFeedbackAt;
         transcript.Reflow=QueueHistoryLayout;
         transcript.SelectionChanged+=delegate {transcript.Invalidate();};
         transcript.ClientSizeChanged+=delegate {QueueHistoryLayout();};
@@ -271,7 +276,10 @@ internal sealed class PetConversationForm : Form
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,79));
         footer.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-        look=MakeButton("看一眼",Glyph.Eye,delegate {if(LookRequested!=null)LookRequested();});
+        look=MakeButton("看一眼",Glyph.Eye,delegate {
+            if(regionActive){if(EndRegionRequested!=null)EndRegionRequested();}
+            else if(LookRequested!=null)LookRequested();
+        });
         footer.Controls.Add(look,0,0);
         usage.Dock=DockStyle.Fill;usage.Margin=new Padding(6,0,3,0);usage.TextAlign=ContentAlignment.MiddleLeft;
         usage.ForeColor=Muted;usage.Font=smallFont;usage.AutoEllipsis=true;usage.Text="Shift+Enter 换行";
@@ -415,6 +423,12 @@ internal sealed class PetConversationForm : Form
             // The window region clips the outside of this ring. Its fractional
             // edge pixels are drawn by RoundChatChrome in the same rim color.
             var cutout=new RectangleF(inset,inset,Width-2*inset,Height-2*inset);
+            var owner=FindForm() as PetConversationForm;
+            if(owner!=null && owner.PixelSkin){
+                using(var frame=PixelCallArt.Frame(RectangleF.Inflate(cutout,-2*scale,-2*scale),3*scale))
+                using(var pen=new Pen(Color.FromArgb(205,PixelCallArt.Mint),2*scale))e.Graphics.DrawPath(pen,frame);
+                return;
+            }
             using(var ring=new GraphicsPath(FillMode.Alternate))
             using(var inner=Rounded(cutout,radius-inset))
             using(var brush=new SolidBrush(FrameRim)){
@@ -512,6 +526,13 @@ internal sealed class PetConversationForm : Form
     }
 
     private enum Glyph {More,Close,Eye,Send,Moon}
+    internal static void DrawSendGlyph(Graphics g,bool pixel,Pen pen,float cx,float cy,float s){
+        if(pixel)PixelCallArt.MailGlyph(g,new RectangleF(cx-8*s,cy-6*s,16*s,12*s),pen.Color);
+        else{
+            g.DrawLine(pen,cx,cy+5*s,cx,cy-5*s);
+            g.DrawLines(pen,new[]{new PointF(cx-4*s,cy-s),new PointF(cx,cy-5*s),new PointF(cx+4*s,cy-s)});
+        }
+    }
     private sealed class GlassButton:Button
     {
         private readonly Glyph symbol;
@@ -543,7 +564,8 @@ internal sealed class PetConversationForm : Form
             Color bg=accent?(pressed?Color.FromArgb(181,157,217):over?Color.FromArgb(234,220,255):Iris):
                 pressed?PetDialogTheme.Selected:over?PetDialogTheme.Hover:icon?PetDialogTheme.Rail:symbol==Glyph.Send?PetDialogTheme.Hover:Color.Transparent;
             if(symbol==Glyph.More){color=Iris;bg=Selected||pressed?PetDialogTheme.Selected:over?PetDialogTheme.Hover:PetDialogTheme.Surface;}
-            using(var shape=Rounded(rect,symbol==Glyph.More?9*s:h/2)) {
+            var host=FindForm() as PetConversationForm;bool pixel=host!=null && host.PixelSkin;
+            using(var shape=pixel?PixelCallArt.Frame(rect,2*s):Rounded(rect,symbol==Glyph.More?9*s:h/2)) {
                 if(bg.A>0)using(var brush=new SolidBrush(bg))g.FillPath(brush,shape);
                 if(Focused&&ShowFocusCues)using(var focus=new Pen(accent && symbol!=Glyph.More?Night:Iris,1))g.DrawPath(focus,shape);
             }
@@ -571,8 +593,7 @@ internal sealed class PetConversationForm : Form
                     }
                     g.FillEllipse(solid,cx-2*s,cy-2*s,4*s,4*s);
                 } else {
-                    g.DrawLine(pen,cx,cy+5*s,cx,cy-5*s);
-                    g.DrawLines(pen,new[]{new PointF(cx-4*s,cy-s),new PointF(cx,cy-5*s),new PointF(cx+4*s,cy-s)});
+                    DrawSendGlyph(g,pixel,pen,cx,cy,s);
                 }
             }
             if(!icon) {
@@ -668,7 +689,26 @@ internal sealed class PetConversationForm : Form
         // Reading RichTextBox.Text streams the document and can commit an active
         // conversion. Query only its length while the IME is editing the draft.
         send.Enabled = !busy && draft.TextLength != 0;
-        look.Enabled = !busy;
+        look.Enabled = regionActive || !busy;
+    }
+
+    internal void SetRegion(bool active)
+    {
+        regionActive=active;look.Text=active?"清除选区":"看一眼";look.AccessibleName=look.Text;
+        tips.SetToolTip(look,active?"清除临时图片，返回普通聊天":"手动看一眼已允许的工作窗口");RefreshButtons();
+    }
+    private void ShowFeedbackAt(object sender,MouseEventArgs args)
+    {
+        if(args.Button!=MouseButtons.Right)return;
+        int index=transcript.GetCharIndexFromPosition(args.Location);
+        var line=history.FindLast(x=>x.Start<=index);
+        if(line==null || !line.Initiative)return;
+        var menu=new ContextMenuStrip();var style=new PetMoreMenuStyle();style.Attach(menu);
+        foreach(string key in new[]{"这句很像她","这个话题少提","现在别打扰"}){
+            string value=key;menu.Items.Add(value,null,delegate{if(InitiativeFeedback!=null)InitiativeFeedback(line.Text,line.ScreenDerived,value);});
+        }
+        style.Begin(menu,Screen.FromControl(transcript).WorkingArea);
+        menu.Closed+=delegate{BeginInvoke(new Action(delegate{menu.Dispose();style.Dispose();}));};menu.Show(transcript,args.Location);
     }
 
     private bool Dispatch(Action work)
@@ -792,8 +832,10 @@ internal sealed class PetConversationForm : Form
                 if(bottom+5<0 || top>transcript.ClientSize.Height/scale || bottom<=top)continue;
                 bool user=line.Name=="你";
                 var rect=new RectangleF(line.Left,top,line.Width,bottom-top);
-                using(var shape=WorkBubble.Shell(rect,user?rect.Right-19:rect.Left+19,false,13,5,4))
+                using(var shape=PixelSkin?PixelCallArt.Frame(rect,2):WorkBubble.Shell(rect,user?rect.Right-19:rect.Left+19,false,13,5,4)){
                     g.FillPath(user?userWash:petWash,shape);
+                    if(PixelSkin)using(var edge=new Pen(Color.FromArgb(132,user?PixelCallArt.Violet:PixelCallArt.Mint),2))g.DrawPath(edge,shape);
+                }
             }
         }
         g.Restore(saved);
@@ -811,12 +853,14 @@ internal sealed class PetConversationForm : Form
         transcript.Select(transcript.TextLength,0);
     }
 
-    internal void AddLine(string senderName, string text)
+    internal void AddLine(string senderName,string text){AddMessage(senderName,text,false,false);}
+    internal void AddInitiative(string text,bool screen){AddMessage("曳尔沐",text,true,screen);}
+    private void AddMessage(string senderName, string text,bool initiative,bool screen)
     {
-        if (Dispatch(delegate { AddLine(senderName, text); })) return;
+        if (Dispatch(delegate { AddMessage(senderName, text,initiative,screen); })) return;
         if (String.IsNullOrWhiteSpace(text)) return;
         var message = new ChatLine {
-            Name = String.IsNullOrWhiteSpace(senderName) ? "消息" : senderName.Trim(),
+            Name = String.IsNullOrWhiteSpace(senderName) ? "消息" : senderName.Trim(),Initiative=initiative,ScreenDerived=screen,
             Text = text.Replace("\r\n", "\n").Replace('\r', '\n')
         };
         history.Add(message);

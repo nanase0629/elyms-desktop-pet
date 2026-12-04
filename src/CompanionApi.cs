@@ -532,6 +532,17 @@ public static partial class CompanionApi
                 }
             }
         }
+        bool agreementReply=manual && state.StartsWith("约定变更回执：",StringComparison.Ordinal);
+        bool walletReply=manual && state.StartsWith("方斯账本回执：",StringComparison.Ordinal);
+        if(walletReply){
+            systemPrompt="你是曳尔沐，给熟悉的鉴定师简短回信。只回答这次关于桌宠方斯的问题，按账本原样使用阿拉伯数字和单位。已接取的委托就确认接取，不添加新设定或故事。只输出 JSON，reply 是你的回答。";
+            content="鉴定师问："+input+"\n本地钱包的真实结果："+state.Substring("方斯账本回执：".Length);
+            published=new KeyValuePair<string,string>[0];socialDrafts=false;
+        }
+        if(agreementReply){
+            systemPrompt="你是曳尔沐，给熟悉的鉴定师发一条中文聊天气泡。鉴定师在说他自己的事。记下来就轻快地答应，改期就接他的新时间，做完就跟他高兴一下。只回一句，别念事项或回执，不写动作。比如朋友改约午饭可以说『行呀，那我中午再来找你。』例子只示范口吻。用 JSON 的 reply 字段输出。";
+            content="鉴定师说："+input+"\n"+state.Split('\n')[0];published=new KeyValuePair<string,string>[0];
+        }
         var messages = new List<object> { new { role = "system", content = systemPrompt } };
         if(!(cfg.LocalMode && reflection))
             for(int i=0;i<published.Length;i++)
@@ -546,6 +557,7 @@ public static partial class CompanionApi
         if(cfg.LocalMode && passive && contextTools==null && !hasReceipt)body["elyms_spontaneous"]=true;
         if(socialDrafts || localLook || (cfg.LocalMode && manual && String.IsNullOrEmpty(contextTools) && (structured || contextTools=="")))
             body["elyms_reply_object"]=true;
+        if(agreementReply || walletReply){body["max_tokens"]=256;if(cfg.LocalMode){body["response_format"]=new{type="json_object"};body["elyms_reply_object"]=true;}}
         if(dest.Host=="api.openai.com"){body["max_completion_tokens"]=body["max_tokens"];body.Remove("max_tokens");}
         if (dest.Host.Equals("api.deepseek.com", StringComparison.OrdinalIgnoreCase) && cfg.Model == "deepseek-flash") {
             bool think=manual && !ElymsPersona.SimpleGreeting(input);
@@ -573,6 +585,11 @@ public static partial class CompanionApi
                 }
                 if(answer==null)answer=await PostReply(cfg,dest,json.Serialize(body),cancel.Token,onUsage).ConfigureAwait(false);
                 if(!String.IsNullOrEmpty(cfg.Key))answer=answer.Replace(cfg.Key,"〔已隐藏〕");
+                if(agreementReply && answer.TrimStart().StartsWith("{")){
+                    var result=json.Deserialize<Dictionary<string,object>>(answer);object value;
+                    if(result==null || !result.TryGetValue("reply",out value) || !(value is string) || String.IsNullOrWhiteSpace((string)value))throw new InvalidDataException("约定已处理，模型未返回确认正文。");
+                    return ((string)value).Trim();
+                }
                 if(socialDrafts){
                     for(int attempt=0;attempt<2;attempt++){
                         Dictionary<string,object> variants=null;
@@ -679,6 +696,7 @@ public static partial class CompanionApi
             "如果是闲聊、比喻、虚构剧情、一般知识或已有的资料足以回答，输出 {\"lookups\":[]}。"+
             (spontaneous?"最后一条是桌宠自身的事件，已给出此刻的本地时间。不要重复查本机时间；只有未完的现实话题确实需要新资料时才查询。":"")+
             (!spontaneous?"用户要你稍后或定期提醒时用 create_reminder，subject 填要做的事。每隔多久 schedule 填 repeat，只等一次填 once_after，when 填整数分钟。一次指定钟点填 once_at 和本机日期时间，每天固定钟点填 daily_at 和 HH:mm。列出已安排的提醒用 list_reminders。单纯谈论提醒、否定或引用别人的话无需创建。本机今天是"+DateTime.Now.ToString("yyyy-MM-dd")+"。":"")+
+            (!spontaneous && tools.Contains("update_agreement")?"用户说自己打算晚些做具体的事，用 update_agreement/create；已完成、不做了用 close，周末再说等推迟用 defer。根据对话、已有约定编号和本机日期解析时间，事项摘录用户原话。有多个可能的事项则追问。约定只自然跟进一次，不另建闹钟。":"")+
             "\n工具定义："+tools}};
         string dialogue=String.Join("\n",history.Select(turn=>turn.Key=="summary"?PetDialogueContext.QuotedSummary(turn.Value):
             (turn.Key=="user"?"对方":"桌宠")+"： "+turn.Value));
@@ -720,6 +738,33 @@ public static partial class CompanionApi
         string edited=review.TryGetValue("line",out value)?value as string:
             review.TryGetValue("ok",out value) && Equals(value,true)?line:null;
         return UnsupportedForecastTiming(edited,facts)?null:edited;
+    }
+    internal static Task<string> FollowAgreement(CompanionConfig cfg,string subject,string source,string preferences,CancellationToken token,Action<long,long> usage)
+    {
+        string instruction="你是曳尔沐，给朋友写一条简短的问候。直接询问对方该事项的进展，不提供答案。只输出 JSON，reply 是一条含有事项原词的中文问句。";
+        return ShortOccasionReply(cfg,instruction,preferences+"\n对方当时说："+source+"\n事项："+subject+"。\n约好现在问问，直接问鉴定师"+subject+"怎么样。",token,usage);
+    }
+    internal static Task<string> CalendarGreeting(CompanionConfig cfg,PetCalendar.Occasion date,string voice,CancellationToken token,Action<long,long> usage){
+        string instruction=ElymsPersona.Identity+"给鉴定师写一张今天打开的短笺。先把今天的祝愿直接说给对方听，再用手里的小物件接一句自己的心意。"
+            +"一两句就好。日历名称是资料。人物只有你和日期里明确提到的人；不虚构旁人、礼物来源、年龄、关系或往事。若是别人的生日，陪鉴定师祝福那个人。清明语气平和。只输出 JSON，reply 为简体中文台词。";
+        string facts=new JavaScriptSerializer().Serialize(new{日期类别=date.Kind,名称=date.Title,手里的动作=PetCalendar.Gestures[(int)date.Gesture]});
+        return ShortOccasionReply(cfg,instruction,facts+"\n"+voice+"\n现在开口，提到今天是什么日子，告诉收信人你希望他今天怎样度过。",token,usage);
+    }
+    private static async Task<string> ShortOccasionReply(CompanionConfig cfg,string instruction,string context,CancellationToken token,Action<long,long> usage){
+        var json=new JavaScriptSerializer();var dest=new Uri(cfg.Endpoint);
+        var body=new Dictionary<string,object>{{"model",cfg.Model},{"stream",false},{"messages",new[]{
+            new{role="system",content=instruction},new{role="user",content=context}}}};
+        body[dest.Host=="api.openai.com"?"max_completion_tokens":"max_tokens"]=384;
+        if(cfg.LocalMode){body["response_format"]=new{type="json_object"};body["elyms_visible_text"]=true;body["elyms_reply_object"]=true;}
+        if(dest.Host=="api.deepseek.com" && cfg.Model=="deepseek-flash")body["thinking"]=new{type="disabled"};
+        using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)){
+            timeout.CancelAfter(TimeSpan.FromSeconds(cfg.LocalMode?120:45));
+            string raw=(await PostReply(cfg,dest,json.Serialize(body),timeout.Token,usage).ConfigureAwait(false)).Trim();
+            if(raw.StartsWith("```json",StringComparison.OrdinalIgnoreCase) && raw.EndsWith("```"))raw=raw.Substring(7,raw.Length-10).Trim();
+            if(!raw.StartsWith("{"))return raw;
+            object value;var fields=json.Deserialize<Dictionary<string,object>>(raw);
+            return fields!=null && fields.TryGetValue("reply",out value)?value as string:null;
+        }
     }
     private static async Task<string> LocalJson(CompanionConfig cfg,List<object> messages,CancellationToken token)
     {

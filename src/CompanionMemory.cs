@@ -48,6 +48,12 @@ internal sealed partial class CompanionMemory
     }
     public sealed class Journal
     {
+        public FonsBook Wallet = new FonsBook();
+        public ChristmasBook Christmas = new ChristmasBook();
+        public CalendarBook Calendar = new CalendarBook();
+        public List<Agreement> Agreements = new List<Agreement>();
+        public List<string> VoiceExamples = new List<string>();
+        public List<string> LessTopics = new List<string>();
         public int Version {get;set;}
         public bool Recording {get;set;}
         public bool Titles {get;set;}
@@ -180,7 +186,12 @@ internal sealed partial class CompanionMemory
                         restored.Visits.Any(v=>v==null || String.IsNullOrWhiteSpace(v.Key) || String.IsNullOrWhiteSpace(v.App) ||
                             v.Start<=0 || v.End<v.Start || v.End>DateTime.MaxValue.Ticks) || restored.Notes.Any(String.IsNullOrWhiteSpace))
                         throw new InvalidDataException();
+                    if(restored.Wallet==null)restored.Wallet=new FonsBook();
+                    if(restored.Wallet.Days==null || restored.Wallet.Days.Values.Any(d=>d==null || d.Time==null))throw new InvalidDataException();
                     if(restored.Dialogue==null)restored.Dialogue=new List<DialogueLine>();
+                    if(restored.Agreements==null)restored.Agreements=new List<Agreement>();
+                    if(restored.VoiceExamples==null)restored.VoiceExamples=new List<string>();
+                    if(restored.LessTopics==null)restored.LessTopics=new List<string>();
                     if(restored.EarlierDialogue!=null && !ValidDigest(restored.EarlierDialogue.Text))restored.EarlierDialogue=null;
                     if(restored.EarlierDialogue!=null && restored.EarlierDialogue.Quotes!=null)
                         restored.EarlierDialogue.Quotes=restored.EarlierDialogue.Quotes.Where(CanSurface).ToArray();
@@ -292,8 +303,13 @@ internal sealed partial class CompanionMemory
             ForgetProfileSources(s=>s.Id.StartsWith("digest/"));
             journal.EarlierDialogue=null;dirty=true;return Save();
         }
+        if(item is ChristmasPhoto)return SaveChristmas(book=>book.Photos.Remove((ChristmasPhoto)item));
+        var agreement=item as Agreement;var preference=item as LinePreference;
+        if(agreement!=null){journal.Agreements.Remove(agreement);dirty=true;return Save();}
+        if(preference!=null){(preference.Voice?journal.VoiceExamples:journal.LessTopics).Remove(preference.Text);dirty=true;return Save();}
         var line=item as DialogueLine;
         if(line!=null){
+            ForgetCompanionPreferences(line.Text);
             ForgetProfileSources(s=>s.Id==ProfileSourceId(line) || s.ContextId==ProfileSourceId(line) || s.Text==line.Text);
             journal.Dialogue.RemoveAll(x=>x==line || (line.TurnId!=null && x.TurnId==line.TurnId));
             dirty=true;return Save();
@@ -308,11 +324,12 @@ internal sealed partial class CompanionMemory
     }
     private bool RemoveMatchingDialogue(string term)
     {
+        bool changedPreferences=ForgetCompanionPreferences(term);
         bool profileChanged=ForgetProfileSources(s=>s.Text.IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0);
         var matches=journal.Dialogue.Where(x=>x.Text.IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0).ToArray();
         bool digestMatch=journal.EarlierDialogue!=null && (journal.EarlierDialogue.Context.IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0 ||
             (term.Length>=4 && MatchScore(journal.EarlierDialogue.Context,term)>=Math.Max(3,(term.Length-1)*2/3)));
-        if(matches.Length==0 && !digestMatch)return profileChanged;
+        if(matches.Length==0 && !digestMatch)return profileChanged || changedPreferences;
         dialogueRevision++;
         if(digestMatch)journal.EarlierDialogue=null;
         var turns=new HashSet<string>(matches.Where(x=>x.TurnId!=null).Select(x=>x.TurnId));
@@ -324,6 +341,8 @@ internal sealed partial class CompanionMemory
         dialogueRevision++;
         ResetNotebook();
         if(unreadable){journal=new Journal{Recording=false,Share=false};unreadable=false;}
+        ClearCompanionPreferences();
+        journal.Christmas=new ChristmasBook{InviteYear=Holiday.InviteYear,Invites=Holiday.Invites};
         Break();journal.Dialogue.Clear();journal.EarlierDialogue=null;journal.Visits.Clear();journal.Notes.Clear();journal.Topics.Clear();journal.Recalled.Clear();journal.Riddle=null;dirty=true;return Save();
     }
     internal void SetTopicTracking(bool enabled)
@@ -331,6 +350,7 @@ internal sealed partial class CompanionMemory
         if(!CanEdit)return;
         dialogueRevision++;
         journal.TrackTopics=enabled;
+        if(!enabled)ClearCompanionPreferences();
         if(!enabled){journal.Dialogue.Clear();journal.EarlierDialogue=null;ResetNotebook(true);}else NotifyNotebook();
         dirty=true;Save();
     }

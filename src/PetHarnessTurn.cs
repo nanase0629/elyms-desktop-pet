@@ -17,7 +17,8 @@ internal static class PetHarnessTurn
         string root=Path.GetDirectoryName(typeof(PetHarnessTurn).Assembly.Location);
         string folder=Path.Combine(root,"pet-harness-5.0.0");
         if(!Directory.Exists(folder))folder=Path.Combine(root,"pet-harness");
-        string node=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"nodejs","node.exe");
+        string node=Path.Combine(folder,"runtime","node.exe");
+        if(!File.Exists(node))node=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"nodejs","node.exe");
         if(!File.Exists(node)){
             node=(Environment.GetEnvironmentVariable("PATH")??"").Split(Path.PathSeparator)
                 .Select(p=>p.Trim().Trim('"')).Where(p=>p.Length>0 && Path.IsPathRooted(p))

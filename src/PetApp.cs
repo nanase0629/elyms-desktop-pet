@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
@@ -12,7 +12,7 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("曳尔沐 · 数海桌宠")]
 [assembly: AssemblyDescription("可拖动的曳尔沐桌宠、工作陪伴与窗口识图")]
 [assembly: AssemblyProduct("Elyms Frame")]
-[assembly: AssemblyVersion("5.5.6.0")]
+[assembly: AssemblyVersion("5.13.0.0")]
 
 internal static class PetApp
 {
@@ -104,11 +104,23 @@ internal sealed class PetContext : ApplicationContext
     private readonly Image[] scaled;
     private readonly string logPath;
     private readonly PetPopupMenu menu;
+    private readonly PetShortcutCatalog quickCatalog;
+    private PetShortcutEditor quickEditor;
     private readonly PetQuickActions shortcuts;
+    private readonly FonsToast fonsToast;
+    private PetWardrobeWindow wardrobe;
+    private readonly ChristmasDesktop christmas;
+    private DateGesture? dateGesture;
+    private long dateGestureStarted;
+    private bool playingCall;
+    private long callAge=-1;
     private readonly NotifyIcon tray;
     private readonly Icon icon;
     private readonly PetFrameTimer timer = new PetFrameTimer();
     private readonly Stopwatch clock = Stopwatch.StartNew();
+    private readonly PetDeskInput deskInput;
+    private readonly PetDeskArt deskArt=new PetDeskArt();
+    private bool wasDesk;
     private bool menuOpen, dark, wasNear, verified;
     private IntPtr lastTarget;
     private Rectangle lastBounds;
@@ -146,6 +158,7 @@ internal sealed class PetContext : ApplicationContext
 
     internal PetContext(Image[] images,string log,bool setup,bool openChat,WorkWindows windows,CompanionCoach companion,string channel)
     {
+        deskInput=new PetDeskInput(clock);
         setupSignal=new EventWaitHandle(false,EventResetMode.AutoReset,channel+".Setup.v3");
         chatSignal=new EventWaitHandle(false,EventResetMode.AutoReset,channel+".Chat.v3");
         master = images;
@@ -154,16 +167,36 @@ internal sealed class PetContext : ApplicationContext
         logPath = log;
         apps=windows;
         coach=companion??new CompanionCoach(apps);
+        christmas=new ChristmasDesktop(pet.NativeHandle,coach.WardrobeLedger,()=>clock.ElapsedMilliseconds,
+            (color,day)=>ChristmasArt.Photo(master,actions,day,color),coach.ChristmasThought,coach.ChristmasError);
+        coach.ChristmasState=()=>christmas.Scene.Performing?christmas.Scene.Description:"";
+        coach.PlayDateGesture=StartDateGesture;
+        coach.CalendarReady=()=>!settings.Paused && settings.ShowPet && !dateGesture.HasValue && !pet.PointerHeld && !menuOpen && !shortcuts.Open && !christmas.Scene.Performing && !edgeTravel.Away;
+        coach.OpenDateBundle=OpenDateBundle;
+        coach.ChristmasInvitation=day=>coach.LocalComments && !settings.Paused && settings.ShowPet && !pet.PointerHeld && !shortcuts.Open && !menuOpen &&
+            christmas.Scene.Stage==ChristmasStage.Off && christmas.Invite(day);
+        fonsToast=new FonsToast(pet.NativeHandle);
+        coach.FonsEarned+=ShowFonsReward;
+        coach.ShopRequested+=OpenShop;
+        coach.IncomingCall+=AutoPlayCall;
+        coach.WardrobeLedger.WardrobeChanged+=ApplyWardrobe;
         menu=coach.MoreMenu;
         var ui=SynchronizationContext.Current??new WindowsFormsSynchronizationContext();
-        shortcuts=new PetQuickActions(pet.NativeHandle,delegate(PetShortcut item,Point at){
-            ui.Post(delegate(object unused){if(pet.NativeHandle!=IntPtr.Zero)RunShortcut(item,at);},null);
+        shortcuts=new PetQuickActions(pet.NativeHandle,delegate(PetShortcutItem item,Point at){
+            ui.Post(delegate(object unused){
+                if(pet.NativeHandle==IntPtr.Zero)return;
+                if(item.Kind==PetShortcut.Command){if(item.Menu.Enabled)item.Menu.PerformClick();}
+                else RunShortcut(item.Kind,at);
+            },null);
         });
-        coach.ChatOpened+=delegate {shortcuts.Close();actions.React(PetActions.AnswerPhone,clock.ElapsedMilliseconds);};
+        coach.ChatOpened+=delegate {shortcuts.Close();if(!settings.KeyMouseSync)actions.React(PetActions.AnswerPhone,clock.ElapsedMilliseconds);};
         coach.GestureRequested+=delegate(int id) {actions.React(id,clock.ElapsedMilliseconds);};
+        ApplyWardrobe();
         pet.SetInteractive(settings.DragEnabled);
         pet.DragMoved += delegate(Point proposed) {
             shortcuts.Close();
+            dateGesture=null;
+            if(christmas.Scene.Performing)christmas.Scene.Hide(clock.ElapsedMilliseconds);
             if(lastPetRect.IsEmpty) return;
             long time=clock.ElapsedMilliseconds;
             edgeTravel.Reset();
@@ -179,7 +212,7 @@ internal sealed class PetContext : ApplicationContext
             dragSample=time; landingFrame=7;
             if(previousScene!=null && previousScene.Size==lastPetRect.Size &&
                (next.Y+lastPetRect.Height>desktopBounds.Bottom || lastPetRect.Bottom>desktopBounds.Bottom))
-                pet.PutClipped(previousScene,next.X,next.Y,255,desktopBounds.Bottom-next.Y);
+                PutPetFrame(previousScene,next,255,desktopBounds.Bottom-next.Y);
             else pet.Move(next.X,next.Y);
             coach.Draw(displayHost,workBounds,new Rectangle(next,lastPetRect.Size),desktopScale,dark);
         };
@@ -216,6 +249,8 @@ internal sealed class PetContext : ApplicationContext
         tray = new NotifyIcon { Text = "曳尔沐 · 数海桌宠", Icon = icon, ContextMenuStrip = menu, Visible = true };
         tray.MouseDoubleClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) coach.OpenChat(companionAnchor); };
         AddMenu();
+        quickCatalog=new PetShortcutCatalog(menu.Items);
+        shortcuts.SetButtons(quickCatalog.Buttons(settings.QuickOrder));
         menu.ApplyMoreStyle();
         menu.Opening += delegate { shortcuts.Close();menuOpen = true; RefreshMenu(menu.Items); };
         menu.Closed += delegate { menuOpen = false; };
@@ -274,6 +309,11 @@ internal sealed class PetContext : ApplicationContext
     {
         if(shortcuts.Open)shortcuts.Update(workBounds,companionAnchor,desktopScale,coach.ChatBounds,coach.SpeechBounds,
             !coach.LocalComments,coach.RemindersVisible,clock.ElapsedMilliseconds);
+        if(fonsToast.Active)fonsToast.Update(clock.ElapsedMilliseconds,desktopScale,workBounds,companionAnchor,
+            coach.ChatBounds,coach.SpeechBounds,shortcuts.Open?shortcuts.Bounds:Rectangle.Empty);
+    }
+    private void ShowFonsReward(long amount){
+        if(!settings.Paused && settings.ShowPet)fonsToast.Add(amount,clock.ElapsedMilliseconds);
     }
     private void RunShortcut(PetShortcut item,Point at)
     {
@@ -283,10 +323,66 @@ internal sealed class PetContext : ApplicationContext
             case PetShortcut.Look: coach.ArmLook();break;
             case PetShortcut.Journal: coach.ShowMemory();break;
             case PetShortcut.Timer: shortcuts.Close();coach.ShowReminders();break;
+            case PetShortcut.Wallet: coach.OpenFons();break;
+            case PetShortcut.Shop: OpenShop();break;
+            case PetShortcut.Edit: EditShortcuts();break;
             case PetShortcut.More:
                 menu.ShowFromPet(at,workBounds,lastPetRect,Math.Max(4,Px(8,desktopScale)));
                 break;
         }
+    }
+    private void EditShortcuts()
+    {
+        if(quickEditor==null || quickEditor.IsDisposed)
+            quickEditor=new PetShortcutEditor(quickCatalog,settings.QuickOrder,delegate(string order){
+                string prior=settings.QuickOrder;settings.QuickOrder=order;
+                if(!settings.Save()){settings.QuickOrder=prior;return false;}
+                shortcuts.SetButtons(quickCatalog.Buttons(settings.QuickOrder));return true;
+            });
+        PetDialogTheme.RevealUtility(quickEditor);
+        quickEditor.PixelSkin=shortcuts.PixelSkin;quickEditor.Invalidate(true);
+    }
+    private void OpenShop(){OpenWardrobe(false);}
+    private bool StartDateGesture(DateGesture gesture){
+        if(settings.Paused || !settings.ShowPet || pet.PointerHeld)return false;
+        long now=clock.ElapsedMilliseconds;
+        if(christmas.Scene.Performing)christmas.Scene.Hide(now);
+        walk.Stop(now);actions.Interrupt(now);playingCall=false;greeting=0;
+        dateGesture=gesture;dateGestureStarted=now;retargetPose=true;return true;
+    }
+    private void OpenDateBundle(){
+        if(!coach.WardrobeLedger.HasChristmas){OpenShop();wardrobe.SelectChristmas();return;}
+        if(settings.Paused || !settings.ShowPet){coach.ChristmasError("请先显示桌宠并恢复播放。");return;}
+        if(christmas.Start(ChristmasPart.Together,0)){dateGesture=null;walk.Stop(clock.ElapsedMilliseconds);actions.Interrupt(clock.ElapsedMilliseconds);retargetPose=true;}
+    }
+    private void OpenWardrobe(bool closet){
+        if(wardrobe==null || wardrobe.IsDisposed){
+            wardrobe=new PetWardrobeWindow(coach.WardrobeLedger,master,PlayCall);
+            wardrobe.StopChristmas+=delegate{christmas.Scene.Hide(clock.ElapsedMilliseconds);christmas.Hide();};
+            wardrobe.PlayChristmas+=delegate(ChristmasPart part,int color){
+                if(settings.Paused || !settings.ShowPet){coach.ChristmasError("请先显示桌宠再播放。");return;}
+                bool resume=part==christmas.Scene.Part && christmas.Scene.Stage==ChristmasStage.Parked;
+                if(resume?christmas.Scene.Tap(clock.ElapsedMilliseconds):christmas.Start(part,color)){
+                    dateGesture=null;
+                    wardrobe.Hide();walk.Stop(clock.ElapsedMilliseconds);actions.Interrupt(clock.ElapsedMilliseconds);retargetPose=true;
+                }
+            };
+        }
+        wardrobe.SwitchView(closet);PetDialogTheme.RevealUtility(wardrobe);
+    }
+    private void ApplyWardrobe(){
+        var gear=coach.WardrobeLedger.WornGear;
+        fonsToast.PixelSkin=shortcuts.PixelSkin=(gear & PetGear.Pixel)!=0;
+        if(quickEditor!=null && !quickEditor.IsDisposed){quickEditor.PixelSkin=shortcuts.PixelSkin;quickEditor.Invalidate(true);}
+        coach.RefreshSkin();
+    }
+    private bool AutoPlayCall(){
+        if(christmas.Scene.Performing || pet.PointerHeld || edgeTravel.Away || menuOpen || shortcuts.Open || settings.Paused || !settings.ShowPet)return false;
+        PlayCall();return playingCall;
+    }
+    private void PlayCall(){
+        if((coach.WardrobeLedger.OwnedGear & PetGear.Call)==0){OpenShop();return;}
+        PlayAction(PetActions.AnswerPhone);playingCall=true;
     }
     private void AddMenu()
     {
@@ -298,11 +394,21 @@ internal sealed class PetContext : ApplicationContext
         local.Tag=(Func<bool>)delegate{return coach.LocalComments;}; companion.DropDownItems.Add(local);
         PetMoreMenuStyle.Section(companion,"手记与提醒");
         companion.DropDownItems.Add("陪伴手记…",null,delegate {coach.ShowMemory();});
+        companion.DropDownItems.Add(coach.AgreementsMenu());
+        companion.DropDownItems.Add("伊波恩的小金库…",null,delegate {coach.OpenFons();});
+        companion.DropDownItems.Add(coach.FeedbackMenu());
         companion.DropDownItems.Add(coach.ProfileMenu());
         companion.DropDownItems.Add(coach.ReminderMenu());
-        menu.Category(PetActions.Menu(PlayAction),"\uE768","日常动作、小游戏与屏幕互动");
+        companion.DropDownItems.Add("陪伴日历…",null,delegate{coach.ShowCalendar();});
+        menu.Category(new ToolStripMenuItem("方斯商店",null,delegate{OpenShop();}),"\uE719","界面皮肤、角色动作与主题套装");
+        var actionMenu=PetActions.Menu(PlayAction);actionMenu.DropDownItems.Add("接住来电",null,delegate{PlayCall();});
+        menu.Category(actionMenu,"\uE768","日常动作、小游戏与屏幕互动");
         ToolStripMenuItem appearance=menu.Category(new ToolStripMenuItem("外观与位置"),"\uE91B","桌宠大小、移动与停靠");
         PetMoreMenuStyle.Section(appearance,"外观");
+        Choice(appearance.DropDownItems,"键鼠同步",delegate{SetDeskMode(!settings.KeyMouseSync);},delegate{return settings.KeyMouseSync;})
+            .ToolTipText="在小桌前陪你敲键、移动鼠标、点击和滚轮。只在本机驱动动画。";
+        appearance.DropDownItems.Add("主题与动作",null,delegate{OpenWardrobe(true);});
+        appearance.DropDownItems.Add("自定义快捷按钮…",null,delegate{EditShortcuts();});
         appearance.DropDownItems.Add(SizeMenu());
         appearance.DropDownItems.Add("聊天窗口透明度…",null,delegate {coach.EditChatTransparency();});
         var mode=new ToolStripMenuItem("桌宠状态");appearance.DropDownItems.Add(mode);
@@ -311,7 +417,7 @@ internal sealed class PetContext : ApplicationContext
         for (int i = 0; i < modes.Length; i++)
         {
             int value = modes[i];
-            Choice(mode.DropDownItems, modeNames[i], delegate { settings.PetMode = value; greeting = 0; retargetPose=true; actions.Interrupt(clock.ElapsedMilliseconds); }, delegate { return settings.PetMode == value; });
+            Choice(mode.DropDownItems, modeNames[i], delegate { SetDeskMode(false); settings.PetMode = value; greeting = 0; retargetPose=true; actions.Interrupt(clock.ElapsedMilliseconds); }, delegate { return !settings.KeyMouseSync && settings.PetMode == value; });
         }
         var texture=new ToolStripMenuItem("聊天底纹");appearance.DropDownItems.Add(texture);
         ChoiceSet(texture, new string[] {"关闭","柔和","清晰"}, delegate(int v){ settings.PatternStrength=v; }, delegate(int v){ return settings.PatternStrength==v; });
@@ -333,9 +439,10 @@ internal sealed class PetContext : ApplicationContext
         Choice(appearance.DropDownItems, "允许拖动和点击桌宠", delegate {settings.DragEnabled=!settings.DragEnabled;pet.SetInteractive(settings.DragEnabled);},delegate{return settings.DragEnabled;});
         appearance.DropDownItems.Add(BottomMenuItem());
         var watch=menu.Category(new ToolStripMenuItem("屏幕观察"),"\uE7B3","主动看屏与应用权限");
+        watch.DropDownItems.Add("框选对话"+(coach.RegionShortcutAvailable?"  Ctrl+Shift+F8":""),null,delegate {coach.BeginRegion(false);});
         watch.DropDownItems.Add("看一眼工作窗口",null,delegate {coach.ArmLook();});
         PetMoreMenuStyle.Section(watch,"观察设置");
-        ToolStripMenuItem active=new ToolStripMenuItem(coach.AutoLookLabel,null,delegate {coach.ToggleAuto();});
+        ToolStripMenuItem active=new ToolStripMenuItem(coach.AutoLookLabel,null,delegate {coach.ToggleAuto();}){Name="AutoLook"};
         active.Tag=(Func<bool>)delegate{return coach.Automatic;};watch.DropDownItems.Add(active);
         watch.DropDownOpening+=delegate{active.Text=coach.AutoLookLabel;};
         watch.DropDownItems.Add("允许观察的应用…",null,delegate {coach.ChooseApps();});
@@ -402,7 +509,7 @@ internal sealed class PetContext : ApplicationContext
         }
     }
 
-    private void Choice(ToolStripItemCollection items, string label, Action select, Func<bool> selected)
+    private ToolStripMenuItem Choice(ToolStripItemCollection items, string label, Action select, Func<bool> selected)
     {
         ToolStripMenuItem item = new ToolStripMenuItem(label, null, delegate {
             select();
@@ -410,6 +517,19 @@ internal sealed class PetContext : ApplicationContext
         });
         item.Tag = selected;
         items.Add(item);
+        return item;
+    }
+    private void SetDeskMode(bool enabled)
+    {
+        if(settings.KeyMouseSync==enabled)return;
+        settings.KeyMouseSync=enabled;
+        if(enabled){
+            long now=clock.ElapsedMilliseconds;
+            walk.Stop(now);
+            actions.Interrupt(now);
+        } else deskInput.Enable(false);
+        greeting=0;
+        retargetPose=true;
     }
     private void SaveOptions()
     {
@@ -437,6 +557,9 @@ internal sealed class PetContext : ApplicationContext
     private void PlayAction(int id)
     {
         if(!PetActions.Available(id))return;
+        dateGesture=null;
+        if(christmas.Scene.Performing)christmas.Scene.Hide(clock.ElapsedMilliseconds);
+        playingCall=false;
         long now=clock.ElapsedMilliseconds;
         greeting=0;lastGreeting=now;
         retargetPose=actions.Playing || retargetPose;
@@ -445,6 +568,7 @@ internal sealed class PetContext : ApplicationContext
 
     private void Tick()
     {
+        if(settings.Paused || !settings.ShowPet || !settings.KeyMouseSync)deskInput.Enable(false);
         if(setupSignal.WaitOne(0)) {shortcuts.Close();coach.Setup();return;}
         if(chatSignal.WaitOne(0)) {
             coach.OpenChat(companionAnchor);
@@ -492,7 +616,9 @@ internal sealed class PetContext : ApplicationContext
         try { UpdateBorders(codex && !menuOpen,target,bounds,scale,theme,now); }
         catch(Win32Exception ex) { HideBorders(); lastTarget=IntPtr.Zero; Report("border error "+ex.NativeErrorCode,false); }
         if(!settings.ShowPet) {
+            christmas.Hide();
             shortcuts.Close();
+            fonsToast.Hide();
             walk.Stop(now);
             actions.Interrupt(now);
             if(pet.Visible) pet.Hide();
@@ -518,11 +644,11 @@ internal sealed class PetContext : ApplicationContext
             coach.Draw(displayHost,workBounds,companionAnchor,desktopScale,theme);
             UpdateShortcuts();
             if(!verified && logPath!=null && pet.Visible && ++verifiedFrames>=8)
-                Report("v5.5.6 visible: persistent desktop companion; draggable="+settings.DragEnabled+"; eight animation updates",true);
+                Report("v5.13.0 visible: persistent desktop companion; draggable="+settings.DragEnabled,true);
         }
         catch(Win32Exception ex) { Report("pet draw error "+ex.NativeErrorCode,false); }
     }
-    private bool MotionActive {get{return edgeTravel.Away || walk.Moving || actions.Playing || greeting>0 || landingFrame<7 || blendFrom!=null || (pet.PointerHeld && dragPosition.HasValue);}}
+    private bool MotionActive {get{return (deskInput.Enabled && deskInput.Motion.Moving(clock.ElapsedMilliseconds)) || dateGesture.HasValue || christmas.Scene.Performing || fonsToast.Active || edgeTravel.Away || walk.Moving || actions.Playing || greeting>0 || landingFrame<7 || blendFrom!=null || (pet.PointerHeld && dragPosition.HasValue);}}
 
     private void UpdateBorders(bool codex,IntPtr target,Rectangle bounds,float scale,bool theme,long now)
     {
@@ -592,6 +718,8 @@ internal sealed class PetContext : ApplicationContext
         Size desired=new Size(Math.Max(1,Px(size,s)),Math.Max(1,Px(size*1.16,s)));
         long now=clock.ElapsedMilliseconds;
         bool actualMonitor=b==desktopBounds && !monitorBounds.IsEmpty;
+        christmas.Scene.Advance(now);
+        if(dateGesture.HasValue && now-dateGestureStarted>=actions.DateGestureDuration(dateGesture.Value))dateGesture=null;
         Rectangle monitor=actualMonitor?monitorBounds:b,work=actualMonitor?workBounds:b;
         bool taskbarDock=settings.TaskbarDock && !settings.Roam && settings.DockX>=0;
         int floor=taskbarDock?edgeTravel.BottomSurface(monitor,work,now):b.Bottom;
@@ -599,7 +727,8 @@ internal sealed class PetContext : ApplicationContext
         PrepareSprites(desired);
         int selected=settings.PetMode!=0 ? settings.PetMode : coach.Pose;
         // An idle lap glides within the margin. Pausing travel keeps the pet at its perch.
-        bool wander=settings.Roam && settings.PetMode==0;
+        bool deskRequested=settings.KeyMouseSync;
+        bool wander=!deskRequested && settings.Roam && settings.PetMode==0;
         double a=activeMilliseconds/1000.0;
         double vertical=wander ? (1-Math.Cos(a*2*Math.PI/52))/2 : 0;
         double drift=wander ? (1-Math.Cos(a*2*Math.PI/17))*6 : 0;
@@ -612,7 +741,19 @@ internal sealed class PetContext : ApplicationContext
             y=taskbarDock?placement.Bottom-desired.Height:b.Y+(int)Math.Round((placement.Height-desired.Height)*settings.DockY/10000.0);
         }
         Point home=Confine(new Point(x,y),placement,desired);
-        bool eligible=settings.NearbyWalk && !settings.Roam && settings.PetMode==0 &&
+        var christmasStage=christmas.Scene.Stage;
+        if(christmas.Scene.Part!=ChristmasPart.Strand &&
+            (christmasStage==ChristmasStage.Light || christmasStage==ChristmasStage.Portrait || christmasStage==ChristmasStage.Leave)){
+            int age=christmas.Scene.Age(now);
+            float weight=christmasStage==ChristmasStage.Leave?1-PetEdgeTravel.Rise(age,0,1600):
+                christmasStage==ChristmasStage.Portrait && christmas.Scene.Part==ChristmasPart.Photo?PetEdgeTravel.Rise(age,0,1000):1;
+            float unit=Math.Min(desired.Width/170f,desired.Height/190f);
+            int ledge=edgeTravel.BottomSurface(monitor,work,now)-(int)Math.Round((desired.Height-190*unit)/2+166*unit);
+            home.Y+=(int)Math.Round((ledge-home.Y)*weight);
+            if(christmasStage==ChristmasStage.Portrait)home.X+=(int)((home.X+desired.Width/2<monitor.Left+monitor.Width/2?-1:1)*7*unit*
+                PetEdgeTravel.Rise(age,300,1550)*(1-PetEdgeTravel.Rise(age,4900,6200)));
+        }
+        bool eligible=!deskRequested && !dateGesture.HasValue && !christmas.Scene.Performing && settings.NearbyWalk && !settings.Roam && settings.PetMode==0 &&
             (selected==0 || selected==2) && greeting==0 && !actions.Playing && !edgeTravel.Away && !pet.PointerHeld &&
             landingFrame>=7 && !coach.ChatDisplayed && !menuOpen && !shortcuts.Open;
         var walkArea=placement;
@@ -630,11 +771,14 @@ internal sealed class PetContext : ApplicationContext
         Rectangle approach=edgeTravel.Away && !lastPetRect.IsEmpty?lastPetRect:area;
         approach.Inflate(Px(28,s),Px(24,s));
         bool near=approach.Contains(pointer);
-        if(near && !wasNear && selected==0 && !walk.Moving && !actions.Playing && clock.ElapsedMilliseconds-lastGreeting>=8000) Greet();
+        if(near && !wasNear && !deskRequested && !dateGesture.HasValue && selected==0 && !walk.Moving && !actions.Playing && clock.ElapsedMilliseconds-lastGreeting>=8000) Greet();
         wasNear=near;
         long beat=now/PetArt.BeatMilliseconds;
         double animationFrame=6+now/(double)PetArt.BeatMilliseconds;
         int mode=greeting>0 ? 1 : selected;
+        // Compare the pose we will actually draw. A focused or talking pet
+        // must not restart the entrance blend on every calendar frame.
+        if(dateGesture.HasValue || deskRequested) mode=0;
         Image pose=mode==1?scaled[2]:mode==2?scaled[3]:scaled[0];
         long sinceMove=Math.Max(0,clock.ElapsedMilliseconds-dragSample);
         float velocity=(float)(pullVelocity*Math.Exp(-sinceMove/260.0));
@@ -642,7 +786,10 @@ internal sealed class PetContext : ApplicationContext
         bool held=pet.PointerHeld && dragPosition.HasValue;
         bool landing=!held && landingFrame<7;
         int playing=-1;
+        Rectangle holidayAnchor=area;
+        int elapsed=0;
         bool playedTogether=false;
+        bool showDesk=false;
         bool change=retargetPose || held!=wasHeld || wasWalking!=walk.Moving ||
             (mode!=previousMode && !landing && !held && !walk.Moving) || (wasLanding && !landing);
         if(held) {
@@ -660,10 +807,23 @@ internal sealed class PetContext : ApplicationContext
             double workMinutes=coach.WorkMinutes;
             if(blendVia!=null && PetPlayground.Contains(retractingAction) && blendElapsed<blendDuration/2)actions.HoldIncoming(now);
             actions.AllowEdgeAmbient=!coach.ChatDisplayed && !shortcuts.Open;
-            playing=actions.Resolve(now,(mode==0 || mode==2) && !menuOpen && !pet.PointerHeld,
-                DateTime.Now,workMinutes,focused,mode);
-            int elapsed=playing>=0?actions.Elapsed(now):0;
-            area.Location=edgeTravel.Place(playing,elapsed,now,area.Location,desired,monitor,work);
+            if(dateGesture.HasValue) elapsed=(int)(now-dateGestureStarted);
+            else if(christmas.Scene.Performing){playing=christmas.Scene.Pose(now,out elapsed);mode=0;}
+            else{
+                playing=actions.Resolve(now,!deskRequested && (mode==0 || mode==2) && !menuOpen && !pet.PointerHeld,
+                    DateTime.Now,workMinutes,focused,mode);
+                elapsed=playing>=0?actions.Elapsed(now):0;
+            }
+            area.Location=edgeTravel.Place(playing,elapsed,now,area.Location,desired,monitor,work,
+                christmasStage==ChristmasStage.Dress?ChristmasWrap.WalkToLedge(christmas.Scene.Age(now)):0);
+            holidayAnchor=area;
+            bool holidayMirror=area.Left+area.Width/2<monitor.Left+monitor.Width/2;
+            var wrap=christmasStage==ChristmasStage.Dress && christmas.Scene.Age(now)<ChristmasWrap.SeatStart?
+                new ChristmasWrap(christmas.Scene.Age(now)):null;
+            if(wrap!=null){
+                float unit=Math.Min(desired.Width/170f,desired.Height/190f);
+                area.Offset((int)Math.Round((holidayMirror?-1:1)*(wrap.ActorX-100)*unit),0);
+            }
             if(playing!=previousAction || retargetPose) {
                 directEntry=playing>=0 && previousScene!=null && previousScene.Size==desired && (previousAction>=0 || change);
                 change|=directEntry;
@@ -671,10 +831,29 @@ internal sealed class PetContext : ApplicationContext
             if(playing==PetPoseSheet.CursorWatch) actions.AimAtPointer(pointer,area,now);
             if(PetPlayground.Contains(playing) && blendVia==null && !menuOpen && !pet.PointerHeld)
                 playedTogether=actions.PlaygroundPointer(playing,actions.Elapsed(now),pointer,area);
-            scene=PetEdgeTravel.Contains(playing)?actions.EdgeArt.DrawAtSurface(playing,elapsed,scaled,desired,edgeTravel.Left,animationFrame,mode,walkingArt,!settings.OnLeft,edgeTravel.LegRoom):
+            showDesk=deskRequested && !dateGesture.HasValue && !christmas.Scene.Performing && playing<0 && !edgeTravel.Away;
+            if(showDesk){
+                bool listen=!menuOpen && !shortcuts.Open && !pet.PointerHeld;
+                if(listen && !deskInput.Enable(true)){
+                    SetDeskMode(false);SaveOptions();showDesk=false;
+                    tray.ShowBalloonTip(3500,"键鼠同步","Windows 未能开启键鼠同步，可以从菜单重新开启。",ToolTipIcon.Info);
+                } else if(listen){
+                    deskInput.Advance(now);
+                    deskInput.Motion.LookAt(pointer,area,monitor,now);
+                }
+                else deskInput.Enable(false);
+            }
+            scene=showDesk?deskArt.Draw(desired,deskInput.Motion,now):
+                dateGesture.HasValue?actions.DrawDateGesture(dateGesture.Value,elapsed,desired,scaled,!settings.OnLeft,animationFrame):
+                wrap!=null?actions.DrawWrapping(wrap,desired,holidayMirror,scaled,!settings.OnLeft,animationFrame):
+                christmasStage==ChristmasStage.Pull?actions.DrawChristmasStrand(elapsed,desired,holidayMirror,christmas.Scene.Color,scaled,!settings.OnLeft,animationFrame):
+                PetEdgeTravel.Contains(playing)?actions.EdgeArt.DrawAtSurface(playing,elapsed,scaled,desired,edgeTravel.Left,animationFrame,mode,walkingArt,!settings.OnLeft,edgeTravel.LegRoom):
                 playing>=0?actions.DrawClip(playing,elapsed,scaled,desired,!settings.OnLeft,animationFrame,mode,!directEntry):
                 PetArt.Companion(pose,scaled[1],desired.Width,desired.Height,animationFrame,mode,!settings.OnLeft,coach.SpeechBeat);
         }
+        if(!showDesk)deskInput.Enable(false);
+        change|=showDesk!=wasDesk;
+        wasDesk=showDesk;
         int retract=-1;
         if(change && blendFrom==null && PetPlayground.Contains(previousAction) && playing>=0 && playing!=previousAction &&
            actions.CanFinishPlay(previousAction))retract=previousAction;
@@ -686,20 +865,24 @@ internal sealed class PetContext : ApplicationContext
         lastPetRect=area;
         if(menuOpen)menu.UpdatePet(work,area,Math.Max(4,Px(8,s)));
         companionAnchor=area;
-        if(PetEdgeTravel.Contains(playing))companionAnchor.Offset(Point.Round(PetEdgeArt.Shift(playing,actions.Elapsed(now),area.Size,edgeTravel.Left)));
+        if(PetEdgeTravel.Contains(playing))companionAnchor.Offset(Point.Round(PetEdgeArt.Shift(playing,elapsed,area.Size,edgeTravel.Left)));
         byte opacity=!settings.DragEnabled && area.Contains(pointer)?(byte)116:(byte)255;
+        if(playing!=PetActions.AnswerPhone || held || landing)playingCall=false;
+        callAge=playingCall?actions.Elapsed(now):-1;
         PresentPose(scene,area,opacity,now,change,held,landing,retract,animationFrame,
             taskbarDock && !held && !edgeTravel.Away?floor:b.Bottom);
-        previousActionTime=playing<0?0:actions.Elapsed(now);
+        previousActionTime=playing<0?0:elapsed;
         previousMode=mode;previousAction=playing;wasHeld=held;wasLanding=landing;retargetPose=false;
         wasWalking=walk.Moving;
         pet.ShowOnDesktop();
+        christmas.Draw(holidayAnchor,monitor,work,now,actions);
         if(edgeTravel.SeatedTaskbar!=IntPtr.Zero && area.Bottom>edgeTravel.BarTop)
             pet.KeepAboveTaskbar(edgeTravel.SeatedTaskbar,now);
         bool showingOutgoing=blendVia!=null && (gameEntryMap==null || blendElapsed<blendDuration*.75);
-        int displayedAction=held?4:landing?5:walk.Moving?PetWalk.ActionId:showingOutgoing?retractingAction:
+        int displayedAction=held?4:landing?5:walk.Moving?PetWalk.ActionId:showDesk?PetDeskMotion.ActionId:showingOutgoing?retractingAction:
             playing>=0?playing:mode==0?PetActions.All.Length:mode;
-        coach.ShownAction(displayedAction);
+        coach.ShownAction(dateGesture.HasValue && !held && !landing && !walk.Moving?PetCalendar.ActionBase+(int)dateGesture.Value:
+            playingCall && displayedAction==PetActions.AnswerPhone && callAge<PetCallMotion.CallMs?PetCallMotion.ActionId:displayedAction);
         if(playedTogether && displayedAction==playing) coach.PlayedTogether(playing);
         if(beat!=lastPoseBeat && greeting>0) greeting--;
         lastPoseBeat=beat;
@@ -770,7 +953,26 @@ internal sealed class PetContext : ApplicationContext
         } else if(previousScene!=null)previousScene.Dispose();
         presentedAt=now;
         previousScene=scene;
-        pet.PutClipped(scene,area.X,area.Y,opacity,screenBottom-area.Y);
+        PutPetFrame(scene,area.Location,opacity,screenBottom-area.Y);
+    }
+    private void PutPetFrame(Bitmap raw,Point at,byte opacity,int clip){
+        var holiday=christmas.Scene;
+        if(holiday.Stage==ChristmasStage.Light){
+            int age=holiday.Age(clock.ElapsedMilliseconds);
+            float light=PetEdgeTravel.Rise(age,0,700)*(1-PetEdgeTravel.Rise(age,3650,4100));
+            using(var lit=new Bitmap(raw.Width,raw.Height,PixelFormat.Format32bppPArgb)){
+                using(var g=Graphics.FromImage(lit)){
+                    g.DrawImageUnscaled(raw,0,0);
+                    ChristmasArt.FaceLight(g,lit.Size,holiday.Color,.19f*light);
+                }
+                pet.PutClipped(lit,at.X,at.Y,opacity,clip);
+            }return;
+        }
+        if(callAge<0 || callAge>=PetCallMotion.CallMs){pet.PutClipped(raw,at.X,at.Y,opacity,clip);return;}
+        using(var painted=raw.Clone(new Rectangle(Point.Empty,raw.Size),PixelFormat.Format32bppPArgb)){
+            PetCallMotion.DrawCall(painted,callAge);
+            pet.PutClipped(painted,at.X,at.Y,opacity,clip);
+        }
     }
 
     private void PrepareSprites(Size desired)
@@ -807,7 +1009,9 @@ internal sealed class PetContext : ApplicationContext
     }
     private void HideAll()
     {
+        christmas.Hide();
         shortcuts.Close();
+        fonsToast.Hide();
         HideBorders();
         if(pet.Visible) pet.Hide();
     }
@@ -816,7 +1020,14 @@ internal sealed class PetContext : ApplicationContext
         if(disposing)
         {
             timer.Stop(); timer.Dispose();
+            deskInput.Dispose();deskArt.Dispose();
+            if(quickEditor!=null)quickEditor.Dispose();
             shortcuts.Dispose();
+            coach.FonsEarned-=ShowFonsReward;fonsToast.Dispose();
+            coach.WardrobeLedger.WardrobeChanged-=ApplyWardrobe;coach.ShopRequested-=OpenShop;coach.IncomingCall-=AutoPlayCall;
+            if(wardrobe!=null)wardrobe.Dispose();
+            coach.ChristmasState=null;coach.ChristmasInvitation=null;christmas.Dispose();
+            coach.PlayDateGesture=null;coach.CalendarReady=null;coach.OpenDateBundle=null;
             tray.Visible=false;tray.Dispose();
             coach.Dispose(); actions.Dispose(); walkingArt.Dispose();
             setupSignal.Dispose();

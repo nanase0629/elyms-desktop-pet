@@ -130,7 +130,7 @@ internal sealed class PetReminders
         if(Error!=null)return Error;
         return rows.Count==0?"当前没有定时提醒。":String.Join("\n",Items.Select(e=>e.Subject+" · "+e.Schedule+(e.Paused?" · 已暂停":" · 下次 "+e.LocalDue)));
     }
-    private static int SmallNumber(string source){
+    internal static int SmallNumber(string source){
         int n;if(Int32.TryParse(source,NumberStyles.None,CultureInfo.InvariantCulture,out n))return n;
         if(!Regex.IsMatch(source,"^(?:[一二两三四五六七八九]?十[一二三四五六七八九]?|零?[零一二两三四五六七八九])$"))return -1;
         string digits="零一二三四五六七八九",s=source.Replace('两','二');

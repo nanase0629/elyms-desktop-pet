@@ -8,6 +8,22 @@ Elyms Desktop Pet is a 2D Windows companion based on Elyms from *Neverness to Ev
 
 🎬 [Download the full demo video (MP4, 1080p, 1 min 38 sec)](https://github.com/nanase0629/elyms-desktop-pet/releases/download/desktop-pet-showcase/elyms-desktop-pet-showcase-1080p.mp4) · On-screen text is in Simplified Chinese.
 
+## 📥 Download for Windows
+
+**[Download v5.13.0 for Windows x64 (ZIP)](https://github.com/nanase0629/elyms-desktop-pet/releases/download/v5.13.0/Elyms-Desktop-Pet-5.13.0-Windows-x64.zip)**
+
+Right-click the ZIP, choose **Extract All**, then double-click **Elyms-Frame.exe** in the extracted folder. The package runs on 64-bit Windows 10/11 with .NET Framework 4.8 or 4.8.1 and includes Node.js and the chat dependencies.
+
+Click Elyms to open her shortcuts. Keyboard and mouse reactions and calendar animations work immediately. For AI chat, choose **更多功能 → 模型与工具 → 模型设置** and enter your own provider details, or install the optional local model described below. The interface and dialogue are primarily in Simplified Chinese.
+
+### New in v5.13.0
+
+- **Keyboard and mouse reactions.** Enable 键鼠同步 under 外观与位置. Elyms types, clicks and scrolls along with you. Her eyes follow a nearby pointer and her head turns gently when it moves farther away.
+- **Fons shop.** Click the shopping bag to preview interface skins, character actions and bundles. Unlocks can be used individually, and previously purchased items count toward the bundle price.
+- **Calendar and Christmas set.** Add birthdays, anniversaries and other dates with yearly Gregorian or Chinese lunar recurrence. The calendar includes eight occasion animations. The Christmas set adds wrapping the lights, lighting the tree together and a two-frame photo saved to the journal.
+
+<img src="docs/media/keyboard-gaze.gif" alt="Keyboard, mouse and gaze reactions" width="34%"> <img src="docs/media/fons-shop.png" alt="A Fons shop bundle showing previews and credit for an owned item" width="62%">
+
 ## 🧭 Features
 
 | Feature | How to use it |
@@ -18,6 +34,18 @@ Elyms Desktop Pet is a 2D Windows companion based on Elyms from *Neverness to Ev
 | ⏰ Reminders | Ask “Remind me to bring my camera in 20 minutes” or “Remind me to rest my eyes every 20 minutes.” Pause or delete either reminder from the panel. |
 | 🧰 MCP tools | Ask “What’s the weather in Dongguan today?” or “What time is it in Tokyo?” The model uses the conversation to decide when to call a tool. You can also connect your own MCP servers. |
 | 🤖 Codex tasks | Once Codex is connected, delegate a task in chat, check its progress, and retrieve the result. |
+
+### Follow-ups, region chat, and feedback
+
+- **Follow up on plans.** Mention a plan, postpone it, or say it is done in chat. Once the agreed time arrives, Elyms can ask once when the conversation allows. Review or remove plans under **陪伴手记 → 约定与跟进**.
+- **Discuss a region.** Press `Ctrl+Shift+F8` in an approved window, drag over the preview, then ask follow-up questions about the same snapshot. You can also use **更多功能 → 屏幕观察 → 框选对话**. Only the crop goes to the selected vision model. Clear it or close chat to end the session.
+- **Rate a message.** Right-click a proactive message or use the companion menu for the latest one. Mark the tone as fitting, ask to hear less about its topic, or pause unsolicited chat for 30 minutes. Scheduled reminders still run.
+
+### Fons and optional commissions
+
+With automatic screen observation enabled, the configured vision model checks the contents of approved foreground windows. Two matching observations confirm time spent studying, working, creating or planning. Every five accumulated minutes earn 10 local Fons. Leftover time carries over. Switching windows, locking the screen or going idle breaks the interval.
+
+Open **更多功能 → 聊天与陪伴 → 伊波恩的小金库** for the balance, today's activity breakdown and the pause control. Elyms can propose an optional commission based on a confirmed activity. Accept it and spend another 15 minutes in its category to earn 30 bonus Fons. The wallet stores totals and activity categories locally and is separate from the game account.
 
 ## 🎬 Feature demos
 
@@ -36,9 +64,9 @@ These screenshots follow one remark through chat, the journal, and the user prof
 <details>
 <summary>🎛️ Quick actions and the reminder panel</summary>
 
-Click Elyms to open six shortcuts. The reminder panel lists both one-time and recurring reminders, with controls to pause or delete each one.
+Click Elyms to open nine default shortcuts. The wallet button opens the Fons wallet directly. Use **＋** to find menu commands, add or remove buttons, and save their order for the next launch. The reminder panel lists both one-time and recurring reminders, with controls to pause or delete each one.
 
-<img src="docs/media/quick-actions.png" alt="Six shortcuts beside Elyms" width="46%"> <img src="docs/media/reminders.png" alt="One-time and recurring reminders with pause and delete controls" width="46%">
+<img src="docs/media/quick-actions.png" alt="Elyms’s shortcut panel with wallet and customization buttons" width="46%"> <img src="docs/media/reminders.png" alt="One-time and recurring reminders with pause and delete controls" width="46%">
 
 </details>
 
@@ -51,7 +79,7 @@ Move the pointer side to side to push the swing, or drag Elyms to reposition her
 
 </details>
 
-## 🚀 Run it on Windows
+## 🛠️ Build from source
 
 The app interface and character dialogue are primarily in Simplified Chinese.
 

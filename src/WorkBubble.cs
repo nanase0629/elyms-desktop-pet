@@ -76,6 +76,8 @@ internal static class WorkBubble
     }
 
     internal static Bitmap DrawAnchored(string text,int width,int height,float dpi,bool dark,Point tip)
+    {return DrawStyled(text,width,height,dpi,dark,tip,false);}
+    internal static Bitmap DrawStyled(string text,int width,int height,float dpi,bool dark,Point tip,bool pixel)
     {
         var result=new Bitmap(width,height,PixelFormat.Format32bppPArgb);
         if(String.IsNullOrWhiteSpace(text)) return result;
@@ -92,7 +94,7 @@ internal static class WorkBubble
                 g.PageUnit=GraphicsUnit.Pixel;
                 g.SmoothingMode=SmoothingMode.AntiAlias;
                 g.ScaleTransform(s*samples,s*samples);
-                DrawSpeechShell(g,panel,shell,dark);
+                if(pixel)PixelCallArt.Speech(g,panel,tip.X/s,above);else DrawSpeechShell(g,panel,shell,dark);
                 g.ResetTransform();
                 LayoutText(g,text,s*samples,w,panel.Height,ink,panel.Top);
             }

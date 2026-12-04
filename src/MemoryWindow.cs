@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -10,9 +11,13 @@ internal sealed class MemoryWindow : Form
     private readonly Func<int> appCount;
     private readonly CheckBox recording=new CheckBox(), titles=new CheckBox(),share=new CheckBox(),topics=new CheckBox();
     private readonly Label info=new Label(),pageTitle=new PetHeading(),countLabel=new Label(),empty=new Label();
-    private readonly ListBox category=new ListBox();
+    private readonly PetScrollList category=new PetScrollList();
     private readonly JournalList list=new JournalList();
+    private readonly PetListScroll entryHost;
     private readonly TableLayoutPanel preferences=new TableLayoutPanel();
+    private readonly Panel album=new Panel{Dock=DockStyle.Fill};
+    private readonly ComboBox photos=new PetShelfChoice{Dock=DockStyle.Top,AccessibleName="选择圣诞合影"};
+    private readonly PictureBox photo=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,AccessibleName="圣诞双格拍立得"};
     private readonly Button forget,clear;
     private readonly Font ui,heading,glyph,small;
     private readonly Icon journalIcon;
@@ -20,26 +25,35 @@ internal sealed class MemoryWindow : Form
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
     private bool loading;
     internal event Action Changed;
-    private static readonly string[] Pages={"活动记录","你说的便签","未完话题","闲聊片段","猜谜手稿","最近对话","记录设置"};
-    private static readonly string[] Icons={"\uE823","\uE70B","\uE8BD","\uE8F2","\uE11B","\uE8BD","\uE713"};
+    private static readonly string[] Pages={"活动记录","你说的便签","未完话题","闲聊片段","猜谜手稿","最近对话","约定与跟进","主动发言反馈","圣诞合影","记录设置"};
+    private static readonly string[] Icons={"\uE823","\uE70B","\uE8BD","\uE8F2","\uE11B","\uE8BD","\uE823","\uE8E1","\uE722","\uE713"};
     private static readonly string[] EmptyText={
         "还没有活动记录\n在已允许的应用里停留一会儿，这里就会记下一段。",
         "这页还没有便签\n聊天时说「记住……」，就能留下一条。",
-        "暂时没有未完的话题","这里还没有闲聊片段","还没有猜谜手稿","还没有保存的对话"};
+        "暂时没有未完的话题","这里还没有闲聊片段","还没有猜谜手稿","还没有保存的对话","还没有约定。可以在聊天中提起接下来要做的事。","右键聊天记录里的主动发言，可以反馈语气或话题。"};
     private sealed class Row
     {
         public object Value;public string Caption;
         public override string ToString(){return Caption;}
     }
-    private sealed class JournalList : ListBox
+    private sealed class JournalList : PetScrollList
     {
         private int measuredWidth;
+        private bool scheduled;
         protected override void OnSizeChanged(EventArgs e)
         {
             base.OnSizeChanged(e);
-            if(measuredWidth==ClientSize.Width)return;
-            measuredWidth=ClientSize.Width;
-            if(IsHandleCreated && Items.Count!=0)RefreshItems();
+            if(!IsHandleCreated || scheduled || measuredWidth==ClientSize.Width)return;
+            // Rebuilding inside WM_SIZE can append native rows twice while WinForms creates the handle.
+            scheduled=true;
+            BeginInvoke((Action)delegate{
+                scheduled=false;
+                if(IsDisposed || !IsHandleCreated || measuredWidth==ClientSize.Width)return;
+                measuredWidth=ClientSize.Width;
+                if(Items.Count==0)return;
+                int top=TopIndex;RefreshItems();
+                TopIndex=Math.Max(0,Math.Min(top,Items.Count-1));
+            });
         }
     }
 
@@ -70,7 +84,7 @@ internal sealed class MemoryWindow : Form
         signature.Padding=new Padding(9,0,0,0);identity.Controls.Add(signature);identity.Controls.Add(portrait);rail.Controls.Add(identity,0,2);
         category.Dock=DockStyle.Fill;category.Margin=Padding.Empty;category.AccessibleName="手记分类";
         category.DrawMode=DrawMode.OwnerDrawFixed;category.ItemHeight=40;category.IntegralHeight=false;
-        category.Items.AddRange(Pages);category.DrawItem+=DrawCategory;rail.Controls.Add(category,0,1);
+        category.Items.AddRange(Pages);category.DrawItem+=DrawCategory;rail.Controls.Add(new PetListScroll(category,PetDialogTheme.Rail),0,1);
         var body=new TableLayoutPanel{Dock=DockStyle.Fill,Margin=Padding.Empty,Padding=new Padding(20,12,20,12),
             ColumnCount=1,RowCount=4};
         shell.Controls.Add(body,1,0);
@@ -83,7 +97,7 @@ internal sealed class MemoryWindow : Form
         body.Controls.Add(pages,0,2);
         list.Dock=DockStyle.Fill;list.IntegralHeight=false;list.AccessibleName="手记条目";
         list.DrawMode=DrawMode.OwnerDrawVariable;list.DrawItem+=DrawEntry;list.MeasureItem+=MeasureEntry;
-        pages.Controls.Add(list);
+        entryHost=new PetListScroll(list,PetDialogTheme.Surface);pages.Controls.Add(entryHost);
         empty.Dock=DockStyle.Fill;empty.TextAlign=ContentAlignment.MiddleCenter;empty.ForeColor=PetDialogTheme.Muted;
         pages.Controls.Add(empty);
         preferences.Dock=DockStyle.Fill;preferences.AutoScroll=true;preferences.ColumnCount=1;preferences.RowCount=7;
@@ -91,6 +105,7 @@ internal sealed class MemoryWindow : Form
         foreach(int height in new[]{36,36,42,42,44,40})preferences.RowStyles.Add(new RowStyle(SizeType.Absolute,height));
         preferences.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         pages.Controls.Add(preferences);
+        album.Controls.Add(photo);album.Controls.Add(photos);pages.Controls.Add(album);photos.SelectedIndexChanged+=delegate{ShowPhoto();};
         ConfigureBox(recording,"记录已允许应用的前台时段（近 30 天）",0);
         ConfigureBox(titles,"记下窗口短标题，便于找回文档或页面",1);
         ConfigureBox(share,"允许模型参考相关便签。活动记录仅在我问起手记时分享。",2);
@@ -102,21 +117,33 @@ internal sealed class MemoryWindow : Form
             Padding=new Padding(0,8,0,0),Margin=Padding.Empty,WrapContents=false};
         var done=ButtonFor("完成",delegate {Close();});done.Tone=PetButtonTone.Primary;bar.Controls.Add(done);CancelButton=done;
         clear=ButtonFor("清空手记",delegate {
-            if(!PetDialogTheme.Confirm(this,"清空手记","清除最近对话、早期摘要、活动记录、个人便签、闲聊片段、未完话题和猜谜手稿？","清空全部"))return;
+            if(!PetDialogTheme.Confirm(this,"清空手记","清除对话、活动、便签、话题、猜谜手稿和圣诞合影等手记内容？","清空全部"))return;
             memory.Clear();Notify();
         });
         ((PetDialogButton)clear).Tone=PetButtonTone.Danger;bar.Controls.Add(clear);
-        forget=ButtonFor("忘记选中项",delegate {var row=list.SelectedItem as Row;if(row!=null){memory.Forget(row.Value);Notify();}});
+        forget=ButtonFor("忘记选中项",delegate {
+            if(category.SelectedIndex==8){if(photos.SelectedItem!=null){memory.Forget(photos.SelectedItem);Notify();}return;}
+            var row=list.SelectedItem as Row;if(row!=null){memory.Forget(row.Value);Notify();}});
         bar.Controls.Add(forget);body.Controls.Add(bar,0,3);
         list.SelectedIndexChanged+=delegate {forget.Enabled=list.SelectedItem!=null && memory.CanEdit;};
         category.SelectedIndexChanged+=delegate {Fill();};
         PetDialogTheme.Apply(this);category.BackColor=PetDialogTheme.Rail;
         category.SelectedIndex=0;RefreshSettings();
+        memory.ChristmasPhotosChanged+=RefreshAlbum;
         Activated+=delegate {
             RaiseIfCovered();
             if(!loading)RefreshSettings(true);
         };
         Deactivate+=delegate {if(TopMost)TopMost=false;};
+    }
+    internal void ShowAgreements(){category.SelectedIndex=6;Fill();}
+    private void RefreshAlbum(){if(category.SelectedIndex==8)Fill(true);}
+    private void ShowPhoto(){
+        var selected=photos.SelectedItem as CompanionMemory.ChristmasPhoto;
+        var old=photo.Image;photo.Image=null;if(old!=null)old.Dispose();
+        if(selected==null)return;
+        try{using(var s=new MemoryStream(Convert.FromBase64String(selected.Jpeg)))using(var image=Image.FromStream(s))photo.Image=new Bitmap(image);}
+        catch(FormatException){countLabel.Text="这张合影暂时无法读取。";}catch(ArgumentException){countLabel.Text="这张合影暂时无法读取。";}
     }
     internal void Reveal()
     {
@@ -172,7 +199,7 @@ internal sealed class MemoryWindow : Form
         if(e.Index<0 || e.Index>=list.Items.Count)return;
         int inset=(int)Math.Ceiling(ui.GetHeight(e.Graphics));
         var size=e.Graphics.MeasureString(list.Items[e.Index].ToString(),ui,
-            Math.Max(32,list.ClientSize.Width-inset*2-SystemInformation.VerticalScrollBarWidth));
+            Math.Max(32,list.ClientSize.Width-inset*2));
         e.ItemHeight=Math.Min(255,Math.Max(inset*2,(int)Math.Ceiling(size.Height)+inset));
     }
     private void DrawEntry(object sender,DrawItemEventArgs e)
@@ -201,7 +228,15 @@ internal sealed class MemoryWindow : Form
         int index=category.SelectedIndex;if(index<0)return;
         bool settings=index==Pages.Length-1;
         pageTitle.Text=Pages[index];preferences.Visible=settings;forget.Visible=!settings;clear.Visible=settings;clear.Enabled=memory.CanEdit;
-        if(settings){list.Visible=empty.Visible=false;countLabel.Text=memory.Error??"选择曳尔沐可以记住的内容";return;}
+        album.Visible=index==8;
+        if(index==8){
+            entryHost.Visible=false;var prior=photos.SelectedItem;
+            photos.Items.Clear();photos.Items.AddRange(memory.Holiday.Photos.AsEnumerable().Reverse().ToArray());
+            if(photos.Items.Count>0){photos.SelectedIndex=preservePosition && prior!=null && photos.Items.Contains(prior)?photos.Items.IndexOf(prior):0;}
+            album.Visible=photos.Items.Count>0;empty.Visible=!album.Visible;empty.Text="还没有合影。圣诞套装的两次快门结束后，照片会夹在这里。";
+            countLabel.Text=photos.Items.Count+" 张双格拍立得";forget.Enabled=photos.SelectedItem!=null && memory.CanEdit;return;
+        }
+        if(settings){entryHost.Visible=empty.Visible=false;countLabel.Text=memory.Error??"选择曳尔沐可以记住的内容";return;}
         var selected=preservePosition?list.SelectedItem as Row:null;
         int top=preservePosition?list.TopIndex:0;
         list.BeginUpdate();
@@ -216,6 +251,8 @@ internal sealed class MemoryWindow : Form
                 var digest=memory.Digest;
                 if(digest!=null)list.Items.Add(new Row{Value=digest,Caption="早期对话摘要　"+digest.Context});
             }
+            else if(index==6){foreach(var a in memory.Agreements.Reverse())list.Items.Add(new Row{Value=a,Caption=(a.Closed?"已结束":a.Asked?"已跟进":"待跟进")+"　"+a.Subject+"　"+new DateTime(a.EarliestUtc,DateTimeKind.Utc).ToLocalTime().ToString("MM-dd HH:mm")});}
+            else if(index==7){foreach(var p in memory.LinePreferences)list.Items.Add(new Row{Value=p,Caption=(p.Voice?"喜欢的语气":"少提的话题")+"　"+p.Text});}
             else if(category.SelectedIndex==4){
                 var riddle=memory.RiddleForReview;
                 if(riddle!=null) {
@@ -236,10 +273,11 @@ internal sealed class MemoryWindow : Form
             if(list.Items.Count>0)list.TopIndex=Math.Max(0,Math.Min(top,list.Items.Count-1));
         } finally {list.EndUpdate();}
         forget.Enabled=list.SelectedItem!=null && memory.CanEdit;
-        bool any=list.Items.Count>0;list.Visible=any;empty.Visible=!any;empty.Text=EmptyText[index];
+        bool any=list.Items.Count>0;entryHost.Visible=any;entryHost.Sync();empty.Visible=!any;empty.Text=EmptyText[index];
         string retention=index==0?"近 30 天  ·  ":index==1?"保留至手动删除  ·  ":"";
         countLabel.Text=memory.Error??(retention+list.Items.Count+" 条");
 
     }
-    protected override void Dispose(bool disposing){base.Dispose(disposing);if(disposing){ui.Dispose();heading.Dispose();small.Dispose();glyph.Dispose();if(journalIcon!=null)journalIcon.Dispose();}}
+    protected override void Dispose(bool disposing){if(disposing){memory.ChristmasPhotosChanged-=RefreshAlbum;if(photo.Image!=null){photo.Image.Dispose();photo.Image=null;}}
+        base.Dispose(disposing);if(disposing){ui.Dispose();heading.Dispose();small.Dispose();glyph.Dispose();if(journalIcon!=null)journalIcon.Dispose();}}
 }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -47,7 +47,7 @@ internal sealed partial class CompanionCoach : IDisposable
     {
         if(id==shownAction) return;
         if(id==4)actionBeforeLift=shownAction;
-        if(shownAction>=0 && (shownAction<PetActions.All.Length || shownAction==PetWalk.ActionId)) {
+        if(shownAction>=0 && (shownAction<PetActions.All.Length || shownAction==PetWalk.ActionId || shownAction==PetCallMotion.ActionId || shownAction==PetDeskMotion.ActionId || PetCalendar.IsGesture(shownAction))) {
             recentActions.Add(new KeyValuePair<int,long>(shownAction,clock.ElapsedMilliseconds));
             if(recentActions.Count>6) recentActions.RemoveAt(0);
         }
@@ -55,6 +55,9 @@ internal sealed partial class CompanionCoach : IDisposable
     }
     private static string ActionName(int id)
     {
+        if(PetCalendar.IsGesture(id))return PetCalendar.Gestures[id-PetCalendar.ActionBase];
+        if(id==PetCallMotion.ActionId)return "接住来电";
+        if(id==PetDeskMotion.ActionId)return "坐在小键盘和鼠标前";
         if(id==PetWalk.ActionId) return "在附近散步";
         if(id==PetActions.All.Length) return "日常待机";
         if(id==PetPlayground.Swing)return "坐在秋千上";
@@ -117,6 +120,10 @@ internal sealed partial class CompanionCoach : IDisposable
         failures=0;nextLocalInference=0;nextAuto=clock.ElapsedMilliseconds+FirstLookDelay;
     }
     internal bool LocalComments {get {return commentsEnabled;}}
+    internal Func<string> ChristmasState;
+    internal Func<DateTime,bool> ChristmasInvitation;
+    internal void ChristmasThought(string occasion){if(CanThink() && reflection==null)Think(occasion);}
+    internal void ChristmasError(string message){Notice(message??"圣诞手记暂时无法保存。",true);}
     internal int Pose {get {return workPose;}}
     private long bubbleStarted;
     internal double SpeechBeat {get {return bubble.Visible && bubbleText!=null?Math.Min(20,(clock.ElapsedMilliseconds-bubbleStarted)/(double)PetArt.BeatMilliseconds):-1;}}
@@ -137,6 +144,7 @@ internal sealed partial class CompanionCoach : IDisposable
         Think("对方刚轻点了你，打开了快捷栏。");
     }
     internal void ToggleLocal() {
+        fonsMeter.Break();
         commentsEnabled=!commentsEnabled;
         if(!memory.SetMuted(!commentsEnabled))Notice(memory.Error);
         InterruptReflection();
@@ -166,10 +174,10 @@ internal sealed partial class CompanionCoach : IDisposable
     }
     private bool LookDue(long now,uint idle)
     {
-        if(!automatic || !commentsEnabled || request!=null || reflection!=null || now<nextAuto || idle>=120000)return false;
-        if(!config.LocalMode)return now-arrived>=12000 && idle>=1600;
+        if(!automatic || !commentsEnabled || fonsLocked || regionSelecting || regionImage!=null || now<feedbackQuietUntil || request!=null || reflection!=null || now<nextAuto || idle>=120000)return false;
+        if(!config.LocalMode)return now-arrived>=12000 && (FonsObserving || idle>=1600);
         return notebookRequest==null && now>=nextLocalInference && now>=deferConversationUntil && now-arrived>=8000 &&
-            idle>=700 && !(ChatDisplayed && chat.HasDraft) && !(bubbleText!=null && now<bubbleUntil);
+            (FonsObserving || idle>=700) && !(ChatDisplayed && chat.HasDraft) && !(bubbleText!=null && now<bubbleUntil);
     }
     private void SampleWorkRhythm(long now,bool eligible)
     {
@@ -192,8 +200,12 @@ internal sealed partial class CompanionCoach : IDisposable
         nextProjectCheck=speechRandom.Next(100000,160001);
         desktop=new DesktopControls(apps,PetPrefs.Load());
         memory=new CompanionMemory(apps.MemoryFile,apps.AllowedPaths,()=>DateTime.UtcNow);
+        RefreshSkin();
         conversation.AddRange(memory.RecentDialogue);
-        foreach(var line in conversation)chat.AddLine(line.Role=="user"?"你":"曳尔沐",line.Text);
+        foreach(var line in conversation){
+            if(line.StartedByPet){chat.AddInitiative(line.Text,line.AboutActivity);lastInitiative=line.Text;lastInitiativeScreen=line.AboutActivity;}
+            else chat.AddLine(line.Role=="user"?"你":"曳尔沐",line.Text);
+        }
         var lastPublished=conversation.LastOrDefault();
         awaitingRiddleReply=lastPublished!=null && lastPublished.IsRiddle && lastPublished.Role=="assistant";
         commentsEnabled=!memory.Muted;
@@ -206,6 +218,10 @@ internal sealed partial class CompanionCoach : IDisposable
             },null);
         });
         skills.Profile.Attach(memory);
+        skills.CompanionJournal=memory;
+        WireCompanionFeatures();
+        Microsoft.Win32.SystemEvents.SessionSwitch+=FonsSession;
+        Microsoft.Win32.SystemEvents.PowerModeChanged+=FonsPower;
         chat.Submitted+=SendText;
         chat.LookRequested+=ArmLook;
         chat.QuietRequested+=ToggleLocal;
@@ -254,6 +270,7 @@ internal sealed partial class CompanionCoach : IDisposable
     }
     internal void ToggleAuto()
     {
+        fonsMeter.Break();
         if(!automatic && (!SupportsAutomatic || windows.Count==0)) {
             OpenChat(Rectangle.Empty);
             Notice("选好支持图片的模型，再勾选允许观察的应用，就能开启主动看屏。"); return;
@@ -351,8 +368,10 @@ internal sealed partial class CompanionCoach : IDisposable
     }
     private void ResetContext()
     {
+        fonsMeter.Break();
         CancelNotebookReview();
         InterruptReflection();
+        ClearRegion();temporaryVoice.Clear();temporaryLess.Clear();
         CancelRequest();pendingLook=null;current=null;lastEligible=null;lastSignature=null;localFrames.Clear();
         RestoreModelDialogue();awaitingRiddleReply=false; summary="当前没有已授权的前台窗口上下文。"; sense.Pause();
         ClearBubble();
@@ -395,14 +414,18 @@ internal sealed partial class CompanionCoach : IDisposable
     private ChatLine Say(string text,bool aboutActivity=false)
     {
         awaitingRiddleReply=false;
-        chat.AddLine("曳尔沐",text);
+        chat.AddInitiative(text,aboutActivity);lastInitiative=text;lastInitiativeScreen=aboutActivity;
         return Remember("assistant",text,aboutActivity,true);
     }
-    private ChatLine PublishThought(string text)
+    private ChatLine PublishThought(string text,bool allowCall=true)
     {
         var line=Say(text);
         tryOwnIdea=false;
         SetBubble(text,displayHost,true,true);
+        if(allowCall && !ChatDisplayed && bubbleText==text && memory.Wallet.AutoCall && (memory.WornGear & PetGear.Call)!=0 &&
+            IncomingCall!=null && speechRandom.Next(3)==0 && IncomingCall()){
+            bubbleStarted+=1450;bubbleUntil+=1450;
+        }
         lastComment=clock.ElapsedMilliseconds;
         nextLine=visibleTime+(config.LocalMode?speechRandom.Next(80000,130001):speechRandom.Next(135000,195001));
         return line;
@@ -419,10 +442,15 @@ internal sealed partial class CompanionCoach : IDisposable
             return;
         }
         if(reminderAvailable && TryDueReminder(now))return;
+        if(available && TryCalendarGreeting(now))return;
         if(request==null && reflection==null && now>=nextNotebookCheck)TryReviewNotebook(false);
         if(!available || !CanThink() || visibleTime<nextLine ||
            (bubbleText!=null && now<bubbleUntil))return;
         if(!firstAppearance && (now<nextThoughtAllowed || (lastChatAt>=0 && now-lastChatAt<120000)))return;
+        if(!fonsLocked && !ChatDisplayed && ChristmasInvitation!=null && memory.CanInviteChristmas(localDate())){
+            nextLine=visibleTime+90000;
+            Think("现在是圣诞节活动时间，鉴定师买过圣诞套装。用你自己的语气邀他一起点亮树顶那盏灯，告诉他点桌边的小树就能开始。",false,true);return;
+        }
         string occasion=firstAppearance?"你刚回到桌面，还没有人向你提问。":"你在桌面上待了一会儿，此刻可以自己决定想聊什么。";
         Think(occasion,true);
     }
@@ -454,16 +482,16 @@ internal sealed partial class CompanionCoach : IDisposable
     }
     private bool CanThink()
     {
-        return !disposed && commentsEnabled && clock.ElapsedMilliseconds>=deferConversationUntil && config.Ready && displayHost!=IntPtr.Zero &&
+        return !disposed && !regionSelecting && regionImage==null && commentsEnabled && clock.ElapsedMilliseconds>=Math.Max(deferConversationUntil,feedbackQuietUntil) && config.Ready && displayHost!=IntPtr.Zero &&
             request==null && !(ChatDisplayed && chat.HasDraft);
     }
     private bool RepeatsInitiative(string line)
     {
         var previous=conversation.AsEnumerable().Reverse().Where(x=>x.StartedByPet && x.Role=="assistant")
             .Take(8).Select(x=>x.Text);
-        return ElymsPersona.StockInitiative(line,previous) || previous.Any(x=>CompanionMemory.Echoes(line,x));
+        return temporaryLess.Any(t=>CompanionMemory.Related(line,t)) || ElymsPersona.StockInitiative(line,previous) || previous.Any(x=>CompanionMemory.Echoes(line,x));
     }
-    private async void Think(string occasion,bool considerMemory=false)
+    private async void Think(string occasion,bool considerMemory=false,bool christmasInvite=false)
     {
         if(!CanThink() || reflection!=null)return;
         firstAppearance=false;
@@ -477,8 +505,36 @@ internal sealed partial class CompanionCoach : IDisposable
             string detail=null;
             PetRiddleState game=null;
             DateTime today=localDate();
+            var agreement=considerMemory?memory.DueAgreement():null;
+            if(agreement!=null){
+                string ticket,reason;Action<long,long> usage;
+                if(!BeginAutomatic(tariff,out ticket,out usage,out reason))return;
+                reflectionDispatched=true;
+                string nudge=await CompanionApi.FollowAgreement(config,agreement.Subject,agreement.Source,memory.VoiceGuidance(),mine.Token,usage);
+                mine.Token.ThrowIfCancellationRequested();
+                if(!CanThink() || reflectionStale || memory.DueAgreement()!=agreement || !CompanionMemory.CanSurface(nudge) ||
+                    nudge.Length>140 || !CompanionMemory.Related(nudge,agreement.Subject) || memory.HoldTopic(nudge,agreement) || RepeatsInitiative(nudge))return;
+                if(!memory.MarkAsked(agreement)){if(memory.Error!=null)Notice(memory.Error);return;}
+                var followup=PublishThought(nudge);followup.IsAfterthought=true;publishedThought=true;
+                if(!memory.CommitDialogue(followup))Notice(memory.Error);
+                return;
+            }
+            string offerKind=considerMemory && FonsObserving?memory.InviteKind():null;
+            if(offerKind!=null){
+                string ticket,reason;Action<long,long> usage;
+                if(!BeginAutomatic(tariff,out ticket,out usage,out reason))return;
+                reflectionDispatched=true;
+                string invitation=await CompanionApi.WriteFonsCommission(config,offerKind,mine.Token,usage);
+                mine.Token.ThrowIfCancellationRequested();
+                if(!CanThink() || reflectionStale || !FonsObserving || !memory.OfferFons(offerKind,invitation))return;
+                var offer=PublishThought(invitation+"\n〔"+offerKind+" 15 分钟 · 奖励 30 方斯〕");
+                publishedThought=true;
+                // The invitation is generated from a broad activity, never from captured text.
+                if(!memory.CommitDialogue(offer))Notice(memory.Error);
+                return;
+            }
             if(considerMemory && !ownIdea && memory.TrackTopics) {
-                var choices=memory.RecallChoices().ToArray();
+                var choices=memory.RecallChoices().Where(x=>!memory.HoldTopic(x,null)).ToArray();
                 string cue=ElymsPersona.RecallCue(shownAction);
                 var related=cue==null?new string[0]:choices.Where(x=>Regex.IsMatch(x,cue)).ToArray();
                 if(related.Length!=0 || (choices.Length!=0 && speechRandom.Next(3)!=0)){
@@ -501,11 +557,13 @@ internal sealed partial class CompanionCoach : IDisposable
             // The full transcript still guards against echoes and remains available for follow-up.
             var shared=ownIdea?new KeyValuePair<string,string>[0]:recent;
             string moment=occasion+"\n此刻当地时间："+today.ToString("yyyy-MM-dd dddd HH:mm",System.Globalization.CultureInfo.GetCultureInfo("zh-CN"))+"。"+DescribeActions(false);
+            if(ChristmasState!=null)moment+="\n"+ChristmasState();
             if(ownIdea)moment+="\n这一刻只从你自己手头的动作或兴趣生出个小念头。由你起头，对方还没有问你问题。";
             else if(considerMemory && recent.Length!=0)moment+="\n有挂念的细节就顺着它想；已经聊定的事可以放下，从你自己此刻在做的事或好奇的玩法聊起。";
             if(detail!=null)moment+="\n以前聊天留下的一段记忆："+detail;
             if(game!=null)moment+="\n你也可以选择邀请他猜游戏。如果选它，自行表达邀请和这一轮已开放的线索，并设置 inviteGame 为 true。线索资料："+PetRiddle.Recap(game);
-            moment+=skills.Profile.ContextFor(moment);
+            moment+=skills.Profile.ContextFor(moment)+FeedbackGuidance();
+
             var forecasts=new List<PetForecast>();int profileRevision=skills.Profile.Revision;
             string publicFacts=null;bool rememberThought=true;
             Action checkActive=delegate{
@@ -538,8 +596,9 @@ internal sealed partial class CompanionCoach : IDisposable
                 line=checkedLine;
             }
             if(ElymsPersona.ClaimsScreenObservation(line) || (!invite && publicFacts==null && line.Length>88))return;
-            if(RepeatsInitiative(line) || !PetForecast.Grounded(line,forecasts.ToArray(),skills.Profile,localDate(),true))return;
+            if(RepeatsInitiative(line) || memory.HoldTopic(line,null) || !PetForecast.Grounded(line,forecasts.ToArray(),skills.Profile,localDate(),true))return;
             if(invite && (game==null || !memory.TrackTopics || localDate().Date!=today.Date || PetRiddle.SpoilsAnswer(game,line) || !memory.SaveRiddle(game)))return;
+            if(christmasInvite && (!CanThink() || fonsLocked || ChatDisplayed || !memory.CanInviteChristmas(localDate()) || ChristmasInvitation==null || !ChristmasInvitation(localDate())))return;
             var spoken=PublishThought(line);
             publishedThought=true;
             if(publicFacts!=null)spoken.PublicResult=DatedFact(publicFacts);
@@ -656,7 +715,9 @@ internal sealed partial class CompanionCoach : IDisposable
             (FollowUp.IsMatch(text) || Regex.IsMatch(text,"这题|那题|上次的题|猜谜|线索|谜面|出题|猜游戏")))
             state+="\n"+PetRiddle.Context(memory.ReadRiddle());
         state+="\n"+RecentToolFacts(false);
-        return state+ActionContext()+memory.ModelContext(text,wantsJournal)+skills.Profile.ContextFor(text);
+        string holidayTopic=text;
+        if(last!=null && !last.AboutActivity && text.Length<30)holidayTopic+=" "+last.Text;
+        return memory.AgreementContext()+state+ActionContext()+(ChristmasState==null?"":"\n"+ChristmasState())+memory.ModelContext(text,wantsJournal)+memory.ChristmasRecall(holidayTopic)+skills.Profile.ContextFor(text);
     }
     private static string Limit(string s,int n) { return s.Length<=n?s:s.Substring(0,Char.IsHighSurrogate(s[n-1])?n-1:n); }
     private string DatedFact(string result){return localDate().ToString("yyyy-MM-dd HH:mm")+" "+Limit(result,3500);}
@@ -668,6 +729,7 @@ internal sealed partial class CompanionCoach : IDisposable
         }
         if(request!=null)return;
         text=text.Trim(); chat.AddLine("你",text);
+        if(regionImage!=null){await AskRegion(text);return;}
         CancelNotebookReview();
         InterruptReflection();
         long now=clock.ElapsedMilliseconds;
@@ -680,7 +742,7 @@ internal sealed partial class CompanionCoach : IDisposable
         if(!config.Ready){
             try{
                 string localReceipt;
-                if(skills.Profile.TryChat(text,out localReceipt) || skills.Reminders.TryDirectCreate(text,DateTime.UtcNow,out localReceipt)){Notice(localReceipt);return;}
+                if(TryFonsTurn(text,out localReceipt) || skills.Profile.TryChat(text,out localReceipt) || skills.Reminders.TryDirectCreate(text,DateTime.UtcNow,out localReceipt)){Notice(localReceipt);return;}
             }catch(Exception ex){Notice(ex.Message);return;}
             Notice("模型未连接。请在「模型设置」选择本地模型或配置 API 后重试。");return;
         }
@@ -690,15 +752,21 @@ internal sealed partial class CompanionCoach : IDisposable
         string receipt=null;bool showReceiptOnFailure=false;
         try {
             string input=text,facts=null;
-            bool publicTool,journalActivity=false;
+            bool publicTool,journalActivity=false,agreementReceipt=false;
             PetRiddleState nextGame=null;
-            var skill=skills.Route(text,config,chat,out publicTool);
+            bool walletTurn=TryFonsTurn(text,out receipt);
+            publicTool=false;
+            var skill=walletTurn?null:skills.Route(text,config,chat,out publicTool);
             if(skill!=null){
                 if(CompanionMemory.ContainsSensitiveData(text))input="我刚提交了一条包含私密参数的本地工具指令。";
+            }else if(walletTurn){
+                facts=receipt;showReceiptOnFailure=true;journalActivity=true;
             }else if(skills.Profile.TryChat(text,out receipt)){
                 facts=receipt;showReceiptOnFailure=true;
             }else if(skills.Reminders.TryDirectCreate(text,DateTime.UtcNow,out receipt)){
                 facts=receipt;showReceiptOnFailure=true;
+            }else if(memory.TryAgreementTurn(text,String.Join(" ",conversation.AsEnumerable().Reverse().Take(2).Select(x=>x.Text)),out receipt)){
+                facts=receipt;showReceiptOnFailure=true;agreementReceipt=true;
             }else if(desktop.TryReply(text,chat,out receipt)){
                 facts=receipt;showReceiptOnFailure=true;
             }else if(PetRiddle.TryReply(memory.TrackTopics?memory.ReadRiddle():sessionRiddle,text,answeringRiddle,localDate(),out nextGame,out receipt)){
@@ -720,6 +788,7 @@ internal sealed partial class CompanionCoach : IDisposable
                     }else{facts=receipt;showReceiptOnFailure=true;}
                 }
             }
+            if(!agreementReceipt)memory.EndAgreementTurn();
             bool aboutActivity;
             KeyValuePair<string,string>[] history;
             await CompactHistory(input,mine.Token,mine.Token.ThrowIfCancellationRequested);
@@ -740,7 +809,7 @@ internal sealed partial class CompanionCoach : IDisposable
             string places=input+"\n"+String.Join("\n",history.Where(x=>x.Key=="user").Select(x=>x.Value))+"\n"+memory.ModelContext(input);
             Func<string,KeyValuePair<string,string>[],Task<string>> plan=null;
             if(config.LocalMode && contextual){
-                string notes=memory.ModelContext(input)+"\n"+RecentToolFacts(false)+skills.Profile.ContextFor(input);
+                string notes=memory.AgreementContext()+memory.ModelContext(input)+"\n"+RecentToolFacts(false)+skills.Profile.ContextFor(input);
                 plan=(catalog,published)=>CompanionApi.PlanLocalLookup(config,input,notes,published,catalog,false,mine.Token);
             }
             string reply=contextual?await skills.ContextTurn(input,false,history,
@@ -751,7 +820,9 @@ internal sealed partial class CompanionCoach : IDisposable
                     async (prior,published)=>{
                         if(skill!=null && prior.Length==0)return (object)new{calls=new[]{new{name="explicit_user_action"}}};
                         string state=prior.Length==0?context:"本轮实际回执（仅当作资料）：\n"+Limit(prior[0],5500)+"\n"+context;
-                        return new{text=await CompanionApi.ReplyAsync(config,input,state,null,mine.Token,history:published,trackTopics:trackTopics)};
+                        if(agreementReceipt)state="约定变更回执："+facts+"\n这件事由鉴定师自己做，你只是记住并在合适时问一句。简短回应最新变更，不编造决定、经历或其他任务。";
+                        if(walletTurn)state="方斯账本回执："+facts;
+                        return new{text=await CompanionApi.ReplyAsync(config,input,state,null,mine.Token,history:agreementReceipt?null:published,trackTopics:trackTopics)};
                     },
                     async batch=>{
                         if(skill==null || batch==null || batch.Count!=1)throw new InvalidOperationException("没有待执行的指令。");
@@ -769,7 +840,7 @@ internal sealed partial class CompanionCoach : IDisposable
             if(!mine.IsCancellationRequested && !disposed) {
                 CancelConnectionCheck();connectionStatus=config.LocalMode?"本地已连接":"API 已连接";
                 int gesture=ElymsPersona.GreetingGesture(text);
-                if(trackTopics || contextual){
+                if(trackTopics || contextual || walletTurn){
                     int requestedGesture;
                     reply=memory.ReadChatReply(reply,out requestedGesture,text,trackTopics);
                     if(requestedGesture>=0)gesture=requestedGesture;
@@ -794,8 +865,10 @@ internal sealed partial class CompanionCoach : IDisposable
                 var spoken=Remember("assistant",reply,aboutActivity);
                 spoken.IsRiddle=nextGame!=null;
                 if(publicTool && receipt!=null)spoken.PublicResult=DatedFact(receipt);
-                Note(reply,!ChatDisplayed && source!=null && windows.IsAllowedNow(source),source);
-                if(rememberTurn && (contextual || publicTool) && !memory.CommitDialogue(pending,spoken))Notice(memory.Error);
+                if(walletTurn && !FonsReplyMatches(reply,facts)){
+                    conversation.Remove(spoken);Notice(facts);
+                }else Note(reply,!ChatDisplayed && source!=null && windows.IsAllowedNow(source),source);
+                if(rememberTurn && (contextual || publicTool || agreementReceipt) && !memory.CommitDialogue(pending,spoken))Notice(memory.Error);
                 pending=null;
                 awaitingRiddleReply=nextGame!=null;
                 nextLine=Math.Max(nextLine,visibleTime+60000);
@@ -822,6 +895,7 @@ internal sealed partial class CompanionCoach : IDisposable
         if(pendingLook!=null && now>=pendingUntil) {pendingLook=null; Notice("这次看屏已过期。");}
         bool switched=(current==null)!=(app==null) || (current!=null && app!=null && (current.Handle!=app.Handle || current.Path!=app.Path));
         if(switched) {
+            fonsMeter.Break();
             memory.Break();nextMemorySample=0;
             if(requestAutomatic && (!autoDispatched || config.LocalMode))CancelRequest();
             if(app==null && current!=null) summary="上次获准观察的工作状态："+summary;
@@ -829,6 +903,11 @@ internal sealed partial class CompanionCoach : IDisposable
             if(!travelsWithPet) ClearBubble();
         }
         memory.Maintain();
+        if(now>=nextFonsPulse){
+            nextFonsPulse=now+1000;
+            fonsMeter.Pulse(now,app!=null && FonsObserving && IdleMilliseconds()<120000);
+        }
+        if(RegionPending(app,now) || regionSelecting)return;
         if(app==null) return;
         lastEligible=app; lastEligibleAt=now;
         int pose=codex?sense.Sample():0;
@@ -858,6 +937,7 @@ internal sealed partial class CompanionCoach : IDisposable
     }
     internal void Hidden()
     {
+        fonsMeter.Pulse(clock.ElapsedMilliseconds,false);
         InterruptReflection();
         ShownAction(-1);
         previouslyWorking=false;
@@ -873,18 +953,30 @@ internal sealed partial class CompanionCoach : IDisposable
     {
         if(disposed || request!=null || (passive && !commentsEnabled) || !windows.IsAllowedNow(target) || !config.Ready || !config.Vision) return;
         InterruptReflection();
-        string state=summary+skills.Profile.Context();
+        string state=summary+skills.Profile.Context()+(passive?FeedbackGuidance():"");
         bool localPassive=passive && config.LocalMode;
+        bool assess=passive && FonsObserving;
+        int epoch=fonsMeter.Epoch;
         CancellationTokenSource mine=new CancellationTokenSource();request=mine;requestAutomatic=passive;
         if(!localPassive)chat.Busy(true);
         try {
             CapturedWork capture=await WorkCaptureProcess.ReadAsync(target,mine.Token);
-            if(request!=mine || mine.IsCancellationRequested || disposed || !windows.IsAllowedNow(target)) return;
+            if(request!=mine || mine.IsCancellationRequested || disposed || !windows.IsAllowedNow(target) || (assess && (!FonsObserving || epoch!=fonsMeter.Epoch))) return;
             if(capture==null) {if(!passive) Notice("窗口没有提供可读画面，未发送图片。",true);return;}
             string source=target.Path+"|"+target.Handle.ToInt64();
+            long sampleTick=clock.ElapsedMilliseconds;DateTime sampledAt=DateTime.UtcNow;
+            byte[] hash=null;
+            if(assess){
+                using(var sha=System.Security.Cryptography.SHA256.Create())hash=sha.ComputeHash(capture.Jpeg);
+                string cached;
+                if(fonsMeter.Cached(hash,sampleTick,out cached)){
+                    if(!fonsMeter.Observe(memory,epoch,sampleTick,sampledAt,cached,hash,false,config.LocalMode) && memory.Error!=null)Notice(memory.Error);
+                    return;
+                }
+            }
             byte[] previous;
-            if(localPassive && localFrames.TryGetValue(target.Path,out previous) && !WorkWindows.Changed(previous,capture.Signature))return;
-            if(passive && !localPassive && lastSignaturePath==source && !WorkWindows.Changed(lastSignature,capture.Signature))return;
+            if(!assess && localPassive && localFrames.TryGetValue(target.Path,out previous) && !WorkWindows.Changed(previous,capture.Signature))return;
+            if(!assess && passive && !localPassive && lastSignaturePath==source && !WorkWindows.Changed(lastSignature,capture.Signature))return;
             Action<long,long> onUsage=null;
             if(passive) {
                 if(!SupportsAutomatic) return;
@@ -904,14 +996,22 @@ internal sealed partial class CompanionCoach : IDisposable
                     nextAuto+=35000;
                 }
                 lastBudgetNotice=null;
-                if(mine.IsCancellationRequested || !windows.IsAllowedNow(target)) {
+                if(mine.IsCancellationRequested || !windows.IsAllowedNow(target) || (assess && (!FonsObserving || epoch!=fonsMeter.Epoch))) {
                     if(ticket!=null)budget.SettleAutomatic(ticket,0m);return;
                 }
             } else if(!windows.IsAllowedNow(target)) return;
             string instruction=passive?"你路过这个窗口，对方没在提问。有确切细节勾出你自己的想法才开口，给正在忙的人留点空间。"+(localPassive?"没有新话就让 reply 留空。":"没有新话只输出 {}。"):"我请你看一眼这个窗口。我在做什么？先告诉我你认出了什么，有值得指出的细节再说。";
             lastSignature=capture.Signature; lastSignaturePath=source;
             autoDispatched=passive;
-            string reply=await CompanionApi.ReplyAsync(config,instruction,state,capture.Jpeg,mine.Token,passive,onUsage,ShareableDialogue());
+            string reply;
+            if(assess){
+                var result=await CompanionApi.AssessFons(config,capture.Jpeg,FeedbackGuidance(),mine.Token,onUsage);
+                if(disposed || request!=mine || mine.IsCancellationRequested || !FonsObserving || epoch!=fonsMeter.Epoch || !windows.IsAllowedNow(target) || IdleMilliseconds()>=120000)return;
+                if(!fonsMeter.Observe(memory,epoch,sampleTick,sampledAt,result.Kind,hash,true,config.LocalMode) && memory.Error!=null)Notice(memory.Error);
+                reply=result.Reply;
+                failures=0;
+                if(!CompanionMemory.CanSurface(reply) || reply.Length>180 || reply.Any(Char.IsControl))return;
+            }else reply=await CompanionApi.ReplyAsync(config,instruction,state,capture.Jpeg,mine.Token,passive,onUsage,ShareableDialogue());
             if(request!=mine || mine.IsCancellationRequested || disposed) return;
             failures=0;
             if(localPassive){
@@ -919,8 +1019,9 @@ internal sealed partial class CompanionCoach : IDisposable
                 localFrames[target.Path]=capture.Signature;
                 if(!CompanionMemory.CanSurface(reply) || reply.Length>180 || reply.Any(Char.IsControl))return;
             }
-            if(passive && RepeatsInitiative(reply))return;
-            if(!passive || !PetForecast.HasClaim(reply))ScreenReply(reply,target);
+            if(passive && (clock.ElapsedMilliseconds<feedbackQuietUntil || memory.HoldTopic(reply,null) || RepeatsInitiative(reply)))return;
+            if(passive){if(!PetForecast.HasClaim(reply))ScreenReply(reply,target);}
+            else{Remember("assistant",reply,true);Note(reply,true,target);}
         } catch(OperationCanceledException){} catch(Exception ex) {
             if(!disposed && request==mine && !mine.IsCancellationRequested) {
                 lastSignature=null;
@@ -939,7 +1040,7 @@ internal sealed partial class CompanionCoach : IDisposable
     {
         petRect=mascot;
         if(bubbleText!=null && ChatDisplayed) {ClearBubble();return;}
-        if(bubbleText==null || (!travelsWithPet && host!=bubbleTarget) || clock.ElapsedMilliseconds>=bubbleUntil || mascot.IsEmpty) {if(bubble.Visible) bubble.Hide();return;}
+        if(bubbleText==null || (!travelsWithPet && host!=bubbleTarget) || clock.ElapsedMilliseconds<bubbleStarted || clock.ElapsedMilliseconds>=bubbleUntil || mascot.IsEmpty) {if(bubble.Visible) bubble.Hide();return;}
         string version=bubbleText+"|"+bounds.Size+"|"+dark+"|"+scale;
         bool redraw=version!=lastBubbleVersion || !bubble.Visible;
         Size size=redraw?WorkBubble.Measure(bubbleText,bounds.Size,scale):visibleBubble.Size;
@@ -948,7 +1049,7 @@ internal sealed partial class CompanionCoach : IDisposable
         int x=r.X,y=r.Y,w=r.Width,h=r.Height;
         Point tail=WorkBubble.TailAnchor(r,mascot);
         if(redraw || tail!=bubbleTail) {
-            using(Bitmap b=WorkBubble.DrawAnchored(bubbleText,w,h,scale,dark,tail)) bubble.Put(b,x,y);
+            using(Bitmap b=WorkBubble.DrawStyled(bubbleText,w,h,scale,dark,tail,chat.PixelSkin)) bubble.Put(b,x,y);
             bubbleTail=tail;
         } else if(r!=visibleBubble) bubble.Move(x,y);
         bubble.ShowOnDesktop();
@@ -956,10 +1057,13 @@ internal sealed partial class CompanionCoach : IDisposable
     }
     public void Dispose()
     {
+        Microsoft.Win32.SystemEvents.SessionSwitch-=FonsSession;Microsoft.Win32.SystemEvents.PowerModeChanged-=FonsPower;
+        if(fonsWindow!=null)fonsWindow.Dispose();
         CancelNotebookReview();
         if(profileWindow!=null)profileWindow.Dispose();
         if(reminderWindow!=null)reminderWindow.Dispose();
+        if(calendarWindow!=null)calendarWindow.Dispose();
         if(journalWindow!=null)journalWindow.Dispose();
-        disposed=true;if(reflection!=null)reflection.Cancel();CancelConnectionCheck();CancelRequest();skills.Dispose();memory.Flush();bubble.Dispose();chat.Dispose();sense.Dispose();
+        disposed=true;if(regionKey!=null)regionKey.Dispose();ClearRegion();if(reflection!=null)reflection.Cancel();CancelConnectionCheck();CancelRequest();skills.Dispose();memory.Flush();bubble.Dispose();chat.Dispose();sense.Dispose();
     }
 }

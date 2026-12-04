@@ -71,7 +71,7 @@ internal sealed class PetEdgeTravel
         top=Math.Min(work.Bottom,monitor.Bottom);
         return IntPtr.Zero;
     }
-    internal Point Place(int id,int ms,long now,Point home,Size size,Rectangle monitor,Rectangle work)
+    internal Point Place(int id,int ms,long now,Point home,Size size,Rectangle monitor,Rectangle work,float standingAtLedge=0)
     {
         if(!Contains(id)) {
             if(active>=0){active=-1;start=offset;releasedAt=now;}
@@ -85,7 +85,7 @@ internal sealed class PetEdgeTravel
             }
             previousMs=ms;
             float t=MotionPhase(id,ms);
-            float enter=Rise(t,0,id==Sit?.16f:.26f),weight=enter*(1-Rise(t,id==Sit?.845f:.76f,.985f));
+            float enter=Math.Max(standingAtLedge,Rise(t,0,id==Sit?.16f:.26f)),weight=enter*(1-Rise(t,id==Sit?.845f:.76f,.985f));
             float unit=Math.Min(size.Width/170f,size.Height/190f);
             int targetX=Math.Max(monitor.Left,Math.Min(monitor.Right-size.Width,home.X)), targetY=home.Y;
             if(id==Sit) {

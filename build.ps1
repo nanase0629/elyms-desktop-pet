@@ -15,10 +15,17 @@ $flags = @('/nologo','/target:winexe','/main:PetApp','/platform:x64','/optimize+
     '/warnaserror+','/langversion:5','/utf8output','/codepage:65001',
     "/win32manifest:$source\Frame.manifest","/win32icon:$assets\Elyms.ico",
     "/resource:$assets\Elyms.ico,Journal.ico","/out:$dist\Elyms-Frame.exe",
+    "/resource:$PSScriptRoot\NOTICE.md,NOTICE.md",
     '/reference:System.Drawing.dll','/reference:System.Windows.Forms.dll','/reference:System.Security.dll',
     '/reference:System.Net.Http.dll','/reference:System.Web.Extensions.dll')
 $names = [ordered]@{
     'pet-atlas.png' = 'PetAtlas.png'
+    'input-desk.png' = 'InputDesk.png'
+    'input-arms.png' = 'InputArms.png'
+    'input-key-motion.bin' = 'InputKeyMotion.bin'
+    'fons.png' = 'Fons.png'
+    'shortcut-icons.png' = 'ShortcutIcons.png'
+    'shortcut-pixels.png' = 'ShortcutPixels.png'
     'pet-lift.png' = 'PetLift.png'
     'pet-actions.png' = 'PetActions.png'
     'beats\beat-flow.gz' = 'beat-flow.gz'
@@ -28,6 +35,9 @@ foreach ($name in @('game-actions.png','game-actions-flow.gz','play-parts.png','
     'playground-flow.gz','fourth-wall.png','fourth-wall-flow.gz','data-sea.png','data-sea-flow.gz',
     'action-flow.gz','pose-heights.csv')) { $names[$name] = $name }
 foreach ($index in 0..29) { $names["beats\$index.png"] = "beat-$index.png" }
+foreach ($gesture in 'Star','Bell','Cake','Letter','Lantern','Mooncake','Zongzi','Sprig') {
+    $names["calendar\$gesture.cel"] = "calendar-$gesture.cel"
+}
 foreach ($name in $names.Keys) { $flags += "/resource:$(Join-Path $assets $name),$($names[$name])" }
 $files = @(Get-ChildItem -LiteralPath $source -Filter '*.cs' -File | Sort-Object Name | ForEach-Object FullName)
 & $csc @flags @files

@@ -85,6 +85,10 @@ internal sealed class PetPlayground
 internal sealed partial class PetPoseSheet
 {
     private PetPlayPuppet puppet;
+    internal PetPlayPuppet Puppet {get{return puppet??(puppet=new PetPlayPuppet());}}
+    internal Bitmap DrawStrand(int age,Size size,bool mirror,int color){
+        return Puppet.DrawStrand(age,size,mirror,color);
+    }
     internal Bitmap DrawPlay(int id,int ms,int extra,Image[] sprites,Size size,bool faceLeft,double frame,int mode,bool enterFromRest,PetPlayground input,float release=0)
     {
         float t=ms/(float)PetActions.All[id].Milliseconds,time=(ms+extra)*.001f;

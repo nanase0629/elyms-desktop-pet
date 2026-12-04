@@ -27,9 +27,11 @@ internal sealed class PetPrefs
     public string DisplayName = "";
     public bool Paused;
     public bool DesktopCommands = true;
+    internal string QuickOrder=PetShortcutCatalog.DefaultOrder;
+    internal bool KeyMouseSync;
 
     private static readonly string[] Keys = {
-        "OnLeft", "PatternStrength", "PetMode", "PetSize", "Roam", "ShowPet", "DragEnabled", "DockX", "DockY", "DisplayName", "Paused", "DesktopCommands", "NearbyWalk", "CustomSizePercent", "TaskbarDock", "ChatTransparency"
+        "OnLeft", "PatternStrength", "PetMode", "PetSize", "Roam", "ShowPet", "DragEnabled", "DockX", "DockY", "DisplayName", "Paused", "DesktopCommands", "NearbyWalk", "CustomSizePercent", "TaskbarDock", "ChatTransparency", "QuickOrder", "KeyMouseSync", "ShopShortcutLayout"
     };
     private const int ChatTransparencyIndex=15;
     private const string FileName = "Elyms-options.ini";
@@ -63,7 +65,7 @@ internal sealed class PetPrefs
             (PatternStrength >= 0 && PatternStrength <= 2 ? PatternStrength : 2).ToString(CultureInfo.InvariantCulture),
             (PetMode == 2 || PetMode == 3 ? PetMode : 0).ToString(CultureInfo.InvariantCulture),
             (PetSize >= 0 && PetSize <= 2 ? PetSize : 1).ToString(CultureInfo.InvariantCulture),
-            Flag(Roam), Flag(ShowPet), Flag(DragEnabled), DockX.ToString(CultureInfo.InvariantCulture), DockY.ToString(CultureInfo.InvariantCulture), DisplayName, Flag(Paused), Flag(DesktopCommands), Flag(NearbyWalk), CustomSizePercent.ToString(CultureInfo.InvariantCulture), Flag(TaskbarDock), ChatTransparency.ToString(CultureInfo.InvariantCulture) };
+            Flag(Roam), Flag(ShowPet), Flag(DragEnabled), DockX.ToString(CultureInfo.InvariantCulture), DockY.ToString(CultureInfo.InvariantCulture), DisplayName, Flag(Paused), Flag(DesktopCommands), Flag(NearbyWalk), CustomSizePercent.ToString(CultureInfo.InvariantCulture), Flag(TaskbarDock), ChatTransparency.ToString(CultureInfo.InvariantCulture), QuickOrder, Flag(KeyMouseSync), "1" };
     }
 
     private bool Assign(int index, string value)
@@ -85,6 +87,13 @@ internal sealed class PetPrefs
                 ChatTransparency=Int32.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out number) &&
                     number>=0 && number<=MaxChatTransparency?number:DefaultChatTransparency;
                 break;
+            case 16:
+                QuickOrder=value.Length<=4096 && System.Text.RegularExpressions.Regex.IsMatch(value,@"^[a-zA-Z0-9,]*$")?value:PetShortcutCatalog.DefaultOrder;
+                break;
+            case 17:
+                if(!Boolean.TryParse(value,out KeyMouseSync))return false;
+                break;
+            case 18: return value=="1";
             case 13:
                 if(!Int32.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out number) ||
                     (number!=0 && (number<MinSizePercent || number>MaxSizePercent))) return false;
@@ -139,7 +148,9 @@ internal sealed class PetPrefs
                 }
             }
             // Transparency is optional in every earlier file format.
-            validKeys &= ~(1 << ChatTransparencyIndex);
+            if((validKeys & (1<<18))==0 && options.QuickOrder.Length>0 && options.QuickOrder.Length<=4091 &&
+                Array.IndexOf(options.QuickOrder.Split(','),"Shop")<0)options.QuickOrder+=",Shop";
+            validKeys &= ~((1 << ChatTransparencyIndex) | (1 << 16) | (1 << 17) | (1<<18));
             // Version 2 wrote the original six fields without drag options.
             if ((validKeys & (1<<12)) == 0) options.NearbyWalk = !options.Roam;
             if (validKeys == 63) return true;

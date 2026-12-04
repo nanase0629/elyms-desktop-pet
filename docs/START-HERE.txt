@@ -1,0 +1,22 @@
+曳尔沐桌宠  |  Windows x64
+
+1. 右键下载的 ZIP，选择「全部解压缩」。
+2. 打开解压后的文件夹，双击 Elyms-Frame.exe。请把它和旁边的文件夹放在一起。
+3. 点一下曳尔沐打开快捷面板。购物袋打开方斯商店，「…」打开更多功能。
+4. 需要 AI 对话时，打开「更多功能 → 模型与工具 → 模型设置」，选择服务商并填写你自己的模型和 API 密钥。键鼠互动、动作和日历可直接使用。
+5. 退出请从「更多功能」或系统托盘菜单选择「退出桌宠」。
+
+本包适用于 64 位 Windows 10/11，需 .NET Framework 4.8 或 4.8.1。已包含聊天所需的 Node.js 和依赖。
+本地 AI 模型需另行安装。详细说明：https://github.com/nanase0629/elyms-desktop-pet#readme
+
+English
+Right-click the ZIP and select Extract All. Open the extracted folder and double-click Elyms-Frame.exe. Keep the folders alongside it.
+Click Elyms to open the shortcuts. To configure AI chat, open … → 模型与工具 → 模型设置 and enter your own provider credentials.
+The interface and dialogue are primarily in Simplified Chinese. The optional local AI model is installed separately.
+English guide: https://github.com/nanase0629/elyms-desktop-pet/blob/main/README.en.md
+
+日本語
+ZIP を右クリックして「すべて展開」を選び、展開先の Elyms-Frame.exe をダブルクリックしてください。同梱フォルダーも同じ場所に置いてください。
+曳尔沐をクリックするとメニューが開きます。AI チャットを使うには「… → 模型与工具 → 模型设置」でご自身の API キーとモデルを設定してください。
+画面と台詞は主に簡体字中国語です。ローカル AI モデルは別途導入できます。
+日本語ガイド: https://github.com/nanase0629/elyms-desktop-pet/blob/main/README.ja.md
