@@ -34,7 +34,8 @@ internal sealed partial class CompanionMemory
     public sealed class DialogueLine
     {
         public string Role,Text,PublicResult,SpokenAt,TurnId;
-        public bool AboutActivity,StartedByPet,IsAfterthought,IsRiddle;
+        public bool AboutActivity,StartedByPet,IsAfterthought,IsRiddle,AnsweredFromActivityEvidence;
+        internal string DesktopAppSubject; // Session-only reference for "那它现在呢？".
     }
     public sealed class DialogueDigest
     {
@@ -63,6 +64,7 @@ internal sealed partial class CompanionMemory
         public List<Topic> Topics {get;set;}
         public PetRiddleState Riddle {get;set;}
         public List<DialogueLine> Dialogue {get;set;}
+        public List<DialogueLine> ArchivedDialogue=new List<DialogueLine>();
         public ProfileNotebook Profile {get;set;}
         public PetUserProfile.Data ConfirmedProfile {get;set;}
         public DialogueDigest EarlierDialogue {get;set;}
@@ -94,6 +96,7 @@ internal sealed partial class CompanionMemory
     {
         get{return TrackTopics?journal.Dialogue.Where(ShareableLine):Enumerable.Empty<DialogueLine>();}
     }
+    internal IEnumerable<DialogueLine> ArchivedDialogue {get{return TrackTopics?journal.ArchivedDialogue.Where(ShareableLine):Enumerable.Empty<DialogueLine>();}}
     private static bool ShareableLine(DialogueLine line)
     {
         return line!=null && (line.Role=="assistant" || line.Role=="user") && !line.AboutActivity &&
@@ -101,6 +104,11 @@ internal sealed partial class CompanionMemory
     }
     internal bool CommitDialogue(params DialogueLine[] published)
     {
+        // An answer may contain an example URL or other non-shareable material.
+        // Keep the user's eligible request, never the excluded response or screen turn.
+        if(published.Length==2 && ShareableLine(published[0]) && published[0].Role=="user" &&
+            published[1]!=null && published[1].Role=="assistant" && !published[1].AboutActivity && !ShareableLine(published[1]))
+            published=new[]{published[0]};
         if(!TrackTopics || published.Length==0 || !published.All(ShareableLine))return true;
         string turnId=Guid.NewGuid().ToString("N");
         foreach(var line in published)line.TurnId=turnId;
@@ -113,12 +121,14 @@ internal sealed partial class CompanionMemory
         if(!TrackTopics || prefix.Length==0 || previous!=Digest || !journal.Dialogue.Take(prefix.Length).SequenceEqual(prefix) ||
            !ValidDigest(summary))return false;
         var before=journal.Dialogue;
+        var oldArchive=journal.ArchivedDialogue;
         bool wasDirty=dirty;
+        journal.ArchivedDialogue=PetDialogueContext.ArchiveSuffix(ArchivedDialogue,prefix.Where(ShareableLine).ToArray()).ToList();
         journal.Dialogue=before.Skip(prefix.Length).ToList();
         journal.EarlierDialogue=new DialogueDigest{Text=summary,Quotes=quotes};
         dirty=true;
         if(Save())return true;
-        journal.Dialogue=before;journal.EarlierDialogue=previous;dirty=wasDirty;return false;
+        journal.Dialogue=before;journal.ArchivedDialogue=oldArchive;journal.EarlierDialogue=previous;dirty=wasDirty;return false;
     }
     internal async Task<DialogueLine[]> CompactAsync(int budget,bool local,Func<string,string,Task<string>> summarize,Action checkActive)
     {
@@ -126,19 +136,25 @@ internal sealed partial class CompanionMemory
         var previous=Digest;
         long revision=dialogueRevision;
         var lines=RecentDialogue.ToArray();
-        string summary=previous==null?null:previous.Text;
+        // Older builds sometimes summarized a run of solo remarks as shared
+        // history. Rebuild from the attributable words when that's all we have.
+        string summary=previous==null?null:previous.Quotes!=null && previous.Quotes.Length!=0 &&
+            previous.Quotes.All(q=>q.Contains(" 曳尔沐主动说："))?null:previous.Text;
         int count=PetDialogueContext.Prefix(lines,previous==null?null:previous.Context,budget);
         // Even a single exchange can exceed the allowance (for example a pasted document).
         if(count==0 && lines.Sum(x=>(long)PetDialogueContext.Tokens(x.Text))>budget)count=lines.Length;
         if(count==0)return new DialogueLine[0];
         var prefix=lines.Take(count).ToArray();
         var quotes=PetDialogueContext.Evidence(previous==null?null:previous.Quotes,prefix);
-        foreach(string batch in PetDialogueContext.Batches(prefix,local?3000:6400)){
-            summary=await summarize(DialogueDigest.WithQuotes(summary,quotes),batch);
+        string following=count<lines.Length && lines[count].Role=="user"?lines[count].Text:null;
+        var exchange=prefix.Any(x=>x.Role=="user")?PetDialogueContext.ConversationFor(prefix,following).ToArray():new DialogueLine[0];
+        foreach(string batch in PetDialogueContext.Batches(exchange,local?3000:6400)){
+            summary=await summarize(DialogueDigest.WithQuotes(summary,quotes.Where(q=>q.Contains(" 用户：")).ToArray()),batch);
             checkActive();
             if(revision!=dialogueRevision || !TrackTopics || previous!=Digest)return new DialogueLine[0];
             if(!ValidDigest(summary))throw new InvalidDataException("未取得完整的对话摘要。");
         }
+        if(String.IsNullOrEmpty(summary))summary="这一段只有曳尔沐主动发过消息。";
         return Checkpoint(previous,prefix,summary,quotes)?prefix:new DialogueLine[0];
     }
     internal static bool ValidDigest(string text)
@@ -189,6 +205,7 @@ internal sealed partial class CompanionMemory
                     if(restored.Wallet==null)restored.Wallet=new FonsBook();
                     if(restored.Wallet.Days==null || restored.Wallet.Days.Values.Any(d=>d==null || d.Time==null))throw new InvalidDataException();
                     if(restored.Dialogue==null)restored.Dialogue=new List<DialogueLine>();
+                    if(restored.ArchivedDialogue==null)restored.ArchivedDialogue=new List<DialogueLine>();
                     if(restored.Agreements==null)restored.Agreements=new List<Agreement>();
                     if(restored.VoiceExamples==null)restored.VoiceExamples=new List<string>();
                     if(restored.LessTopics==null)restored.LessTopics=new List<string>();
@@ -301,6 +318,7 @@ internal sealed partial class CompanionMemory
         if(item is DialogueDigest){
             if(item!=journal.EarlierDialogue)return false;
             ForgetProfileSources(s=>s.Id.StartsWith("digest/"));
+            journal.ArchivedDialogue.Clear();
             journal.EarlierDialogue=null;dirty=true;return Save();
         }
         if(item is ChristmasPhoto)return SaveChristmas(book=>book.Photos.Remove((ChristmasPhoto)item));
@@ -312,6 +330,9 @@ internal sealed partial class CompanionMemory
             ForgetCompanionPreferences(line.Text);
             ForgetProfileSources(s=>s.Id==ProfileSourceId(line) || s.ContextId==ProfileSourceId(line) || s.Text==line.Text);
             journal.Dialogue.RemoveAll(x=>x==line || (line.TurnId!=null && x.TurnId==line.TurnId));
+            if(journal.ArchivedDialogue.RemoveAll(x=>x==line || (line.TurnId!=null && x.TurnId==line.TurnId))>0){
+                journal.EarlierDialogue=null;ForgetProfileSources(s=>s.Id.StartsWith("digest/"));
+            }
             dirty=true;return Save();
         }
         string term=item is Topic?((Topic)item).Summary:item as string;
@@ -326,7 +347,7 @@ internal sealed partial class CompanionMemory
     {
         bool changedPreferences=ForgetCompanionPreferences(term);
         bool profileChanged=ForgetProfileSources(s=>s.Text.IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0);
-        var matches=journal.Dialogue.Where(x=>x.Text.IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0).ToArray();
+        var matches=journal.Dialogue.Concat(journal.ArchivedDialogue).Where(x=>x.Text.IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0).ToArray();
         bool digestMatch=journal.EarlierDialogue!=null && (journal.EarlierDialogue.Context.IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0 ||
             (term.Length>=4 && MatchScore(journal.EarlierDialogue.Context,term)>=Math.Max(3,(term.Length-1)*2/3)));
         if(matches.Length==0 && !digestMatch)return profileChanged || changedPreferences;
@@ -334,6 +355,7 @@ internal sealed partial class CompanionMemory
         if(digestMatch)journal.EarlierDialogue=null;
         var turns=new HashSet<string>(matches.Where(x=>x.TurnId!=null).Select(x=>x.TurnId));
         journal.Dialogue.RemoveAll(x=>matches.Contains(x) || turns.Contains(x.TurnId));
+        if(journal.ArchivedDialogue.RemoveAll(x=>matches.Contains(x) || turns.Contains(x.TurnId))>0)journal.EarlierDialogue=null;
         dirty=true;return true;
     }
     internal bool Clear()
@@ -343,7 +365,7 @@ internal sealed partial class CompanionMemory
         if(unreadable){journal=new Journal{Recording=false,Share=false};unreadable=false;}
         ClearCompanionPreferences();
         journal.Christmas=new ChristmasBook{InviteYear=Holiday.InviteYear,Invites=Holiday.Invites};
-        Break();journal.Dialogue.Clear();journal.EarlierDialogue=null;journal.Visits.Clear();journal.Notes.Clear();journal.Topics.Clear();journal.Recalled.Clear();journal.Riddle=null;dirty=true;return Save();
+        Break();journal.Dialogue.Clear();journal.ArchivedDialogue.Clear();journal.EarlierDialogue=null;journal.Visits.Clear();journal.Notes.Clear();journal.Topics.Clear();journal.Recalled.Clear();journal.Riddle=null;dirty=true;return Save();
     }
     internal void SetTopicTracking(bool enabled)
     {
@@ -351,7 +373,7 @@ internal sealed partial class CompanionMemory
         dialogueRevision++;
         journal.TrackTopics=enabled;
         if(!enabled)ClearCompanionPreferences();
-        if(!enabled){journal.Dialogue.Clear();journal.EarlierDialogue=null;ResetNotebook(true);}else NotifyNotebook();
+        if(!enabled){journal.Dialogue.Clear();journal.ArchivedDialogue.Clear();journal.EarlierDialogue=null;ResetNotebook(true);}else NotifyNotebook();
         dirty=true;Save();
     }
     internal static bool ContainsSensitiveData(string input){return Sensitive.IsMatch(input);}
@@ -423,11 +445,13 @@ internal sealed partial class CompanionMemory
             !CanSurface(source) || Echoes(line,source))return null;
         return line;
     }
-    internal string TopicContext()
+    internal string TopicContext(string cue=null)
     {
-        if(!TrackTopics || !Topics.Any())return "";
+        bool all=cue==null || PetDialogueContext.GeneralRecall(cue);
+        var matches=Topics.Where(t=>all || Related(t.Summary,cue)).ToArray();
+        if(!TrackTopics || matches.Length==0)return "";
         return "\n你们还没聊完的话题（最近更新的在前；仅在有关时接着聊）：\n"+
-            String.Join("\n",Topics.Select(t=>"["+t.Id+"] "+t.Summary));
+            String.Join("\n",matches.Select(t=>"["+t.Id+"] "+t.Summary));
     }
     internal string ReadChatReply(string content)
     {

@@ -20,13 +20,14 @@ internal sealed partial class CompanionMemory
             .OrderBy(x=>x.EarliestUtc).FirstOrDefault();
     }
 
-    internal string AgreementContext()
+    internal string AgreementContext(string cue=null)
     {
-        if(!Agreements.Any())return "";
+        var relevant=Agreements.Where(a=>cue==null || Regex.IsMatch(cue,@"约定|打算|计划|改期|推迟|约好|周末再说|做完了") || Related(a.Subject,cue)).ToArray();
+        if(relevant.Length==0)return "";
         return "\n约定记录（与定时提醒分开；回答或更新时以此为准）：\n"+
-            String.Join("\n",Agreements.Where(x=>!x.Closed).Select(x=>x.Id+" "+x.Subject+" 最早跟进 "+
+            String.Join("\n",relevant.Where(x=>!x.Closed).Select(x=>x.Id+" "+x.Subject+" 最早跟进 "+
                 new DateTime(x.EarliestUtc,DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm")+(x.Asked?" 已经问过，等待用户":"")))+
-            "\n已结束，不再追问："+String.Join("、",Agreements.Where(x=>x.Closed).Select(x=>x.Subject));
+            "\n已结束，不再追问："+String.Join("、",relevant.Where(x=>x.Closed).Select(x=>x.Subject));
     }
 
     private static readonly Regex RelativeDay=new Regex(@"(?<day>下周[一二三四五六日天]|周末|后天|明天|明晚|明早|今晚|今天)(?<period>早上|上午|中午|下午|晚上)?(?:(?<h>\d{1,2}|[一二三四五六七八九十两]{1,3})(?:点(?<half>半)?|[:：](?<m>\d{2})))?");

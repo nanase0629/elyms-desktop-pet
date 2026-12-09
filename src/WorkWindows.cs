@@ -19,7 +19,7 @@ internal sealed class WorkApp
     public override string ToString() { return Label + "    ·    " + Path; }
 }
 
-internal sealed class WorkWindows
+internal sealed partial class WorkWindows
 {
     private delegate bool EnumProc(IntPtr window, IntPtr arg);
     [StructLayout(LayoutKind.Sequential)] private struct Rect { public int L,T,R,B; }
@@ -114,6 +114,9 @@ internal sealed class WorkWindows
     internal bool IsAllowedNow(WorkApp expected)
     {
         return CaptureTarget(expected);
+    }
+    internal static bool PetHasFocus(){
+        uint pid;GetWindowThreadProcessId(GetForegroundWindow(),out pid);return pid==OwnPid;
     }
     internal static bool LayoutTarget(WorkApp expected)
     {

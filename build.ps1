@@ -18,6 +18,12 @@ $flags = @('/nologo','/target:winexe','/main:PetApp','/platform:x64','/optimize+
     "/resource:$PSScriptRoot\NOTICE.md,NOTICE.md",
     '/reference:System.Drawing.dll','/reference:System.Windows.Forms.dll','/reference:System.Security.dll',
     '/reference:System.Net.Http.dll','/reference:System.Web.Extensions.dll')
+$metadata = Join-Path $env:WINDIR 'System32\WinMetadata'
+$framework = Split-Path $csc
+$flags += '/define:ELYMS_WINDOWS_OCR',"/reference:$framework\System.Runtime.dll","/reference:$framework\System.Runtime.WindowsRuntime.dll"
+foreach ($component in 'Foundation','Graphics','Media','Storage','Globalization') {
+    $flags += "/reference:$metadata\Windows.$component.winmd"
+}
 $names = [ordered]@{
     'pet-atlas.png' = 'PetAtlas.png'
     'input-desk.png' = 'InputDesk.png'
@@ -42,7 +48,7 @@ foreach ($name in $names.Keys) { $flags += "/resource:$(Join-Path $assets $name)
 $files = @(Get-ChildItem -LiteralPath $source -Filter '*.cs' -File | Sort-Object Name | ForEach-Object FullName)
 & $csc @flags @files
 if ($LASTEXITCODE -ne 0) { throw "C# compilation failed ($LASTEXITCODE)." }
-foreach ($file in 'turn.mjs','package.json','package-lock.json') {
+foreach ($file in 'turn.mjs','weixin-qr.cjs','package.json','package-lock.json') {
     Copy-Item -LiteralPath (Join-Path "$PSScriptRoot\harness" $file) -Destination $harness
 }
 Copy-Item -LiteralPath "$PSScriptRoot\local\server.py" -Destination $local

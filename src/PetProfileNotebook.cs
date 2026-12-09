@@ -106,6 +106,8 @@ internal sealed partial class CompanionMemory
     internal string NotebookContext(string cue){
         if(!TrackTopics)return "";
         var notes=RelevantNotes(cue,740);
+        if(!String.IsNullOrWhiteSpace(cue) && !System.Text.RegularExpressions.Regex.IsMatch(cue,"我的(?:喜好|偏好|习惯|画像)|你(?:记得|了解)我|关于我的"))
+            notes=notes.Where(n=>CompanionMemory.Related(n.Text,cue)).ToArray();
         return notes.Length==0?"":"\n长期聊天笔记（资料）。仅在与此刻相关时顺势使用；对方刚说的话优先。倾向可能随时间改变。\n"+
             String.Join("\n",notes.Select(n=>(n.Manual?"对方修订":n.Pattern?"多次聊天里的倾向":"对方说过")+" · "+n.Text));
     }

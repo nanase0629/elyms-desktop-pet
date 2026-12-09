@@ -12,7 +12,7 @@ using System.Web.Script.Serialization;
 internal static class PetHarnessTurn
 {
     private static readonly UTF8Encoding Utf8=new UTF8Encoding(false);
-    private static ProcessStartInfo StartInfo()
+    internal static ProcessStartInfo StartInfo(string script="turn.mjs")
     {
         string root=Path.GetDirectoryName(typeof(PetHarnessTurn).Assembly.Location);
         string folder=Path.Combine(root,"pet-harness-5.0.0");
@@ -24,9 +24,9 @@ internal static class PetHarnessTurn
                 .Select(p=>p.Trim().Trim('"')).Where(p=>p.Length>0 && Path.IsPathRooted(p))
                 .Select(p=>Path.Combine(p,"node.exe")).FirstOrDefault(File.Exists);
         }
-        if(!File.Exists(node) || !File.Exists(Path.Combine(folder,"turn.mjs")))
+        if(!File.Exists(node) || !File.Exists(Path.Combine(folder,script)))
             throw new InvalidOperationException("桌宠的 Harness 运行组件未就绪，请检查安装。");
-        var info=new ProcessStartInfo(node,"turn.mjs"){
+        var info=new ProcessStartInfo(node,script){
             WorkingDirectory=folder,UseShellExecute=false,CreateNoWindow=true,
             RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
             StandardOutputEncoding=Utf8,StandardErrorEncoding=Utf8

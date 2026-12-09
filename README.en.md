@@ -10,11 +10,23 @@ Elyms Desktop Pet is a 2D Windows companion based on Elyms from *Neverness to Ev
 
 ## 📥 Download for Windows
 
-**[Download v5.13.0 for Windows x64 (ZIP)](https://github.com/nanase0629/elyms-desktop-pet/releases/download/v5.13.0/Elyms-Desktop-Pet-5.13.0-Windows-x64.zip)**
+**[Download v5.18.0 for Windows x64 (ZIP)](https://github.com/nanase0629/elyms-desktop-pet/releases/download/v5.18.0/Elyms-Desktop-Pet-5.18.0-Windows-x64.zip)**
 
 Right-click the ZIP, choose **Extract All**, then double-click **Elyms-Frame.exe** in the extracted folder. The package runs on 64-bit Windows 10/11 with .NET Framework 4.8 or 4.8.1 and includes Node.js and the chat dependencies.
 
 Click Elyms to open her shortcuts. Keyboard and mouse reactions and calendar animations work immediately. For AI chat, choose **更多功能 → 模型与工具 → 模型设置** and enter your own provider details, or install the optional local model described below. The interface and dialogue are primarily in Simplified Chinese.
+
+### Conversation memory in v5.18.0
+
+Elyms keeps recent exchanges in order, so a follow-up like “expand on that example” has a clear reference. She summarizes older conversations and keeps searchable excerpts on your PC, with your words and her replies attributed separately. You can pick up a conversation after a restart and delete an exchange from the companion journal.
+
+### Private WeChat chat
+
+Open **更多功能 → 聊天与陪伴 → 微信私聊** and scan the QR code with your own WeChat account. While the PC and pet are online, ClawBot relays your text to the desktop chat and sends back its reply and tool results. Both share the same model, conversation, journal and enabled tools. For example, set a water reminder from your phone and ask about it on your desktop. You can also ask about an active desktop selection or send “帮我看一眼电脑屏幕” to inspect an authorized foreground window with a vision model. Window and folder pickers open on the PC. The pet reconnects after a restart. You can unlink it in the same panel.
+
+### WeChat group and Moments drafts
+
+Open **聊天与陪伴 → 微信草稿** to draft a group reply, a Moments post or a comment. Paste the message you want Elyms to respond to, or leave the topic empty for an original post. Edit the draft and choose **复制并打开微信**. In WeChat, select the character’s account and the intended conversation or post, then paste and send. Drafting uses the selected material and Elyms’s persona and works independently of ClawBot pairing.
 
 ### New in v5.13.0
 

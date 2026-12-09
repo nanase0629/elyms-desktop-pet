@@ -5,13 +5,13 @@ using System.Drawing.Drawing2D;
 
 internal static class PetShortcutIcons
 {
-    // Each row names a Lucide pictogram in shortcut-icons.png, followed by the menu commands it represents.
+    // Each row names a pictogram in shortcut-icons.png, followed by the menu commands it represents.
     private static readonly string[] Tiles={
         "mouse-pointer-click|叩叩屏幕|键鼠同步","hand|和曳尔沐打招呼|挥手问好","handshake|查看约定","thumbs-up|这句很像她",
         "message-square-off|这个话题少提","bell-off|现在别打扰","contact|用户画像","scan-line|框选对话",
         "scan-eye|AutoLook","shield-check|允许观察的应用","sliders-horizontal|模型设置（本地 / API）",
         "puzzle|查看可用技能","cable|配置 MCP 服务","folder-open|选择 Codex 工作目录","list-checks|查看最近的 Codex 任务",
-        "monitor-check|允许聊天指令操作电脑","terminal|可用口令","calculator|打开计算器","notebook-pen|打开记事本",
+        "monitor-check|允许聊天指令操作电脑","terminal|可用口令","calculator|打开计算器","notebook-pen|打开记事本|微信草稿",
         "volume|查看音量","volume-2|调高音量","volume-1|调低音量","volume-x|静音","audio-lines|取消静音",
         "panel-left|把窗口靠左","panel-right|把窗口靠右","undo-2|撤销分屏","rectangle-ellipsis|聊天窗口透明度",
         "minimize-2|小","square|标准","maximize-2|大","scaling|自定义大小","sun|日常","book-open|陪读",
@@ -26,7 +26,8 @@ internal static class PetShortcutIcons
         "waves|踏浪跃迁","gem|打捞记忆碎片","navigation|循标返航","gift|在吗在吗·递礼物","phone-call|神秘来电",
         "switch-camera|对镜自拍","gavel|即刻落槌·举牌","mouse-pointer-2|偷瞄光标","fold-vertical|掀开桌面一角",
         "heart-handshake|在雾上画心","swing|推她荡秋千","bubbles|戳泡泡","venetian-mask|和她躲猫猫",
-        "armchair|坐在任务栏上晃腿","panel-right-close|侧靠屏幕边缘","scan-face|从屏幕边探头","palette|主题与动作"
+        "armchair|坐在任务栏上晃腿","panel-right-close|侧靠屏幕边缘","scan-face|从屏幕边探头","palette|主题与动作",
+        "weixin|微信私聊"
     };
     private static readonly Dictionary<string,int> Commands=BuildMap();
     private static readonly Bitmap Sheet=ReadBitmap("ShortcutIcons.png");

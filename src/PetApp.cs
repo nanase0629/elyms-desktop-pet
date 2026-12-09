@@ -12,7 +12,7 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("曳尔沐 · 数海桌宠")]
 [assembly: AssemblyDescription("可拖动的曳尔沐桌宠、工作陪伴与窗口识图")]
 [assembly: AssemblyProduct("Elyms Frame")]
-[assembly: AssemblyVersion("5.13.0.0")]
+[assembly: AssemblyVersion("5.18.0.0")]
 
 internal static class PetApp
 {
@@ -30,8 +30,9 @@ internal static class PetApp
         if(args.Length==2 && args[0]=="--capture-work") return WorkCaptureProcess.Run(args[1]);
         bool setup=args.Length==1 && args[0]=="--setup";
         bool openChat=args.Length==1 && args[0]=="--chat";
-        if(setup || openChat) {
-            try { using(EventWaitHandle signal=EventWaitHandle.OpenExisting(setup?@"Local\ElymsFrame.Setup.v3":@"Local\ElymsFrame.Chat.v3")) signal.Set(); return 0; }
+        bool openWeixin=args.Length==1 && args[0]=="--weixin";
+        if(setup || openChat || openWeixin) {
+            try { using(EventWaitHandle signal=EventWaitHandle.OpenExisting(setup?@"Local\ElymsFrame.Setup.v3":openWeixin?@"Local\ElymsFrame.Weixin.v1":@"Local\ElymsFrame.Chat.v3")) signal.Set(); return 0; }
             catch(WaitHandleCannotBeOpenedException) { }
         }
         Application.EnableVisualStyles();
@@ -59,7 +60,7 @@ internal static class PetApp
                     return 0;
                 }
                 if (args.Length == 2 && args[0] == "--self-test") return PetChecks.Run(sprites, args[1]);
-                if (!setup && !openChat && args.Length != 0 && !(args.Length == 2 && args[0] == "--verification-log")) return 2;
+                if (!setup && !openChat && !openWeixin && args.Length != 0 && !(args.Length == 2 && args[0] == "--verification-log")) return 2;
                 bool first;
                 using (Mutex gate = new Mutex(true, @"Local\ElymsFrame.15be8d24", out first))
                 {
@@ -73,7 +74,10 @@ internal static class PetApp
                     try
                     {
                         using (PetContext context = new PetContext(sprites, args.Length == 2 ? args[1] : null,setup,openChat))
+                        {
+                            if(openWeixin)context.OpenWeixin();
                             Application.Run(context);
+                        }
                     }
                     finally { gate.ReleaseMutex(); }
                 }
@@ -99,7 +103,8 @@ internal sealed class PetContext : ApplicationContext
     private Rectangle monitorBounds;
     private readonly PetWalkArt walkingArt;
     private bool wasWalking, bubbleDark;
-    private readonly EventWaitHandle setupSignal,chatSignal;
+    private readonly EventWaitHandle setupSignal,chatSignal,weixinSignal;
+    internal void OpenWeixin(){weixinSignal.Set();}
     private readonly Image[] master;
     private readonly Image[] scaled;
     private readonly string logPath;
@@ -160,6 +165,7 @@ internal sealed class PetContext : ApplicationContext
     {
         deskInput=new PetDeskInput(clock);
         setupSignal=new EventWaitHandle(false,EventResetMode.AutoReset,channel+".Setup.v3");
+        weixinSignal=new EventWaitHandle(false,EventResetMode.AutoReset,channel+".Weixin.v1");
         chatSignal=new EventWaitHandle(false,EventResetMode.AutoReset,channel+".Chat.v3");
         master = images;
         walkingArt = new PetWalkArt((Bitmap)images[0]);
@@ -389,6 +395,8 @@ internal sealed class PetContext : ApplicationContext
         ToolStripMenuItem companion=menu.Category(new ToolStripMenuItem("聊天与陪伴"),"\uE8BD","聊天、手记、画像与提醒");
         PetMoreMenuStyle.Section(companion,"聊天");
         companion.DropDownItems.Add("和曳尔沐聊天", null, delegate {coach.OpenChat(companionAnchor);});
+        companion.DropDownItems.Add("微信私聊…",null,delegate {coach.ShowWeixin();});
+        companion.DropDownItems.Add("微信草稿…",null,delegate {coach.ShowWeixinDrafts();});
         companion.DropDownItems.Add("和曳尔沐打招呼", null, delegate { Greet(); });
         ToolStripMenuItem local=new ToolStripMenuItem("主动说说话",null,delegate {coach.ToggleLocal();});
         local.Tag=(Func<bool>)delegate{return coach.LocalComments;}; companion.DropDownItems.Add(local);
@@ -569,6 +577,7 @@ internal sealed class PetContext : ApplicationContext
     private void Tick()
     {
         if(settings.Paused || !settings.ShowPet || !settings.KeyMouseSync)deskInput.Enable(false);
+        if(weixinSignal.WaitOne(0)){shortcuts.Close();coach.ShowWeixin();return;}
         if(setupSignal.WaitOne(0)) {shortcuts.Close();coach.Setup();return;}
         if(chatSignal.WaitOne(0)) {
             coach.OpenChat(companionAnchor);
@@ -644,7 +653,7 @@ internal sealed class PetContext : ApplicationContext
             coach.Draw(displayHost,workBounds,companionAnchor,desktopScale,theme);
             UpdateShortcuts();
             if(!verified && logPath!=null && pet.Visible && ++verifiedFrames>=8)
-                Report("v5.13.0 visible: persistent desktop companion; draggable="+settings.DragEnabled,true);
+                Report("v5.18.0 visible: persistent desktop companion; draggable="+settings.DragEnabled,true);
         }
         catch(Win32Exception ex) { Report("pet draw error "+ex.NativeErrorCode,false); }
     }
@@ -1030,6 +1039,7 @@ internal sealed class PetContext : ApplicationContext
             coach.PlayDateGesture=null;coach.CalendarReady=null;coach.OpenDateBundle=null;
             tray.Visible=false;tray.Dispose();
             coach.Dispose(); actions.Dispose(); walkingArt.Dispose();
+            weixinSignal.Dispose();
             setupSignal.Dispose();
             chatSignal.Dispose();
             icon.Dispose();

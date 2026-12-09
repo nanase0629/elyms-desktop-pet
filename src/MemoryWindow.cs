@@ -246,7 +246,7 @@ internal sealed class MemoryWindow : Form
             else if(category.SelectedIndex==2){foreach(var t in memory.Topics)list.Items.Add(new Row{Value=t,Caption=t.Summary});}
             else if(category.SelectedIndex==3){foreach(var t in memory.Moments)list.Items.Add(new Row{Value=t,Caption=t.RecallText.Replace("\n","　")});}
             else if(category.SelectedIndex==5){
-                foreach(var line in memory.RecentDialogue.Reverse())
+                foreach(var line in memory.ArchivedDialogue.Concat(memory.RecentDialogue).Reverse())
                     list.Items.Add(new Row{Value=line,Caption=line.SpokenAt+"　"+(line.Role=="user"?"你":"曳尔沐")+"　"+line.Text});
                 var digest=memory.Digest;
                 if(digest!=null)list.Items.Add(new Row{Value=digest,Caption="早期对话摘要　"+digest.Context});

@@ -26,7 +26,7 @@ try {
     foreach ($file in 'LICENSE','NOTICE.md','docs\START-HERE.txt') {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $appDir
     }
-    foreach ($file in 'turn.mjs','package.json','package-lock.json') {
+    foreach ($file in 'turn.mjs','weixin-qr.cjs','package.json','package-lock.json') {
         Copy-Item -LiteralPath (Join-Path "$PSScriptRoot\harness" $file) -Destination $harness
     }
     Push-Location -LiteralPath $harness

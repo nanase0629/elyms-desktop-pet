@@ -16,6 +16,7 @@
 !/tests/
 !/tests/DeskArmChecks.cs
 !/tests/FonsChecks.cs
+!/tests/WeixinChecks.cs
 !/assets/
 !/assets/*.png
 !/assets/*.ico
@@ -29,6 +30,7 @@
 !/assets/calendar/*.cel
 !/harness/
 !/harness/turn.mjs
+!/harness/weixin-qr.cjs
 !/harness/package.json
 !/harness/package-lock.json
 !/local/

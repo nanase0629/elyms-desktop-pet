@@ -14,9 +14,15 @@ internal sealed partial class PetMcpHub
     private static readonly string deskDefinitions=new JavaScriptSerializer().Serialize(PetSkillsServer.Tools());
     private readonly Dictionary<string,Dictionary<string,object>[]> contextCatalog=new Dictionary<string,Dictionary<string,object>[]>();
 
-    private async Task<string> ContextDefinitions(HashSet<string> offered,bool explicitTools,bool manual,CancellationToken token)
+    private async Task<string> ContextDefinitions(HashSet<string> offered,bool explicitTools,bool manual,bool canReadApps,CancellationToken token)
     {
         var definitions=new List<string>{deskDefinitions.Substring(1,deskDefinitions.Length-2)};
+        if(manual && canReadApps){
+            definitions.Add(new JavaScriptSerializer().Serialize(new{name="get_desktop_apps",
+                description="查询鉴定师这台 Windows 电脑当前正在运行的授权应用和前台应用。问某个软件有没有开时可填 app。不读取窗口内容，不查询 Codex 任务进度。",
+                inputSchema=new{type="object",properties=new{app=new{type="string",description="用户问到的软件名；询问列表时省略"}},additionalProperties=false}}));
+            offered.Add("get_desktop_apps");
+        }
         definitions.Add(new JavaScriptSerializer().Serialize(new{name="get_codex_status",description="查看之前委托给 Codex 的任务实际进度，默认最近一项。",inputSchema=new{type="object",properties=new{job_id=new{type="string"}},additionalProperties=false}}));
         offered.Add("get_time");offered.Add("get_weather");offered.Add("get_codex_status");
         if(manual){
@@ -83,17 +89,20 @@ internal sealed partial class PetMcpHub
     internal async Task<string> ContextTurn(string input,bool proactive,KeyValuePair<string,string>[] history,
         Func<string,string,KeyValuePair<string,string>[],Task<string>> generate,
         Action checkActive,Action<string> recordPublic,CancellationToken token,string locationContext,
-        Func<string,KeyValuePair<string,string>[],Task<string>> plan=null,bool explicitTools=false,Action<string> privateReceipt=null,Action usedExtension=null,Action<PetForecast> forecast=null)
+        Func<string,KeyValuePair<string,string>[],Task<string>> plan=null,bool explicitTools=false,Action<string> privateReceipt=null,Action usedExtension=null,Action<PetForecast> forecast=null,
+        Func<string,string> readApps=null,string appQuestion=null)
     {
         var offered=new HashSet<string>(StringComparer.Ordinal);
         var originalSettings=settings;
-        string definitions=await ContextDefinitions(offered,explicitTools,!proactive,token);
+        string definitions=await ContextDefinitions(offered,explicitTools,!proactive,readApps!=null,token);
         var seen=new HashSet<string>();
         var publicFacts=new List<string>();
         bool finish=false,afterTool=false;
         Func<string[],KeyValuePair<string,string>[],Task<object>> infer=async (receipts,published)=>{
             checkActive();
             afterTool=receipts.Length!=0;
+            if(!afterTool && appQuestion!=null && offered.Contains("get_desktop_apps"))
+                return new{calls=new[]{new{name="get_desktop_apps",arguments=new{app=appQuestion}}}};
             string answer;
             if(receipts.Length==0 && plan!=null){
                 answer=await plan(definitions,published);
@@ -158,6 +167,18 @@ internal sealed partial class PetMcpHub
                 }
                 try{
                     string result;
+                    if(name=="get_desktop_apps"){
+                        if(afterTool){evidence.Add("需由用户这一轮发起程序状态查询。");continue;}
+                        object target;
+                        args.TryGetValue("app",out target);
+                        if(args.Keys.Any(k=>k!="app") || (target!=null && (!(target is string) || ((string)target).Length>96)))
+                            throw new InvalidOperationException("应用名称无效。");
+                        string app=((string)target??"").Trim();
+                        if(app.Length>0 && app!=appQuestion && input.IndexOf(app,StringComparison.OrdinalIgnoreCase)<0)
+                            app="";
+                        if(appQuestion!=null)finish=true;
+                        evidence.Add(readApps(app));continue;
+                    }
                     if(name=="create_reminder"){
                         if(afterTool){evidence.Add("工具回执不能发起新的提醒，请按用户本次直接委托处理。");continue;}
                         result=Reminders.CreateFromTool(args,DateTime.UtcNow);
@@ -179,7 +200,7 @@ internal sealed partial class PetMcpHub
                     if(slash>=0 && settings!=originalSettings){evidence.Add("工具配置已更改，结果已丢弃。");continue;}
                     if(!share){
                         if(privateReceipt!=null)privateReceipt(result);
-                        if(plan==null){evidence.Add("扩展工具回执已在本机显示，详情未提供给模型。");continue;}
+                        if(plan==null){evidence.Add("扩展工具回执已单独显示给鉴定师，详情未提供给模型。");continue;}
                     }
                     if(CompanionMemory.ContainsSensitiveData(result)){evidence.Add("结果含私密信息，未提供给模型。");continue;}
                     if(result.Length>2000)result=result.Substring(0,2000);

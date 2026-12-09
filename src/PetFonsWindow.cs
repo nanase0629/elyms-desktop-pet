@@ -23,7 +23,7 @@ internal sealed partial class CompanionCoach
            e.Reason!=SessionSwitchReason.ConsoleDisconnect && e.Reason!=SessionSwitchReason.ConsoleConnect &&
            e.Reason!=SessionSwitchReason.RemoteDisconnect && e.Reason!=SessionSwitchReason.RemoteConnect)return;
         bool locked=e.Reason==SessionSwitchReason.SessionLock || e.Reason==SessionSwitchReason.ConsoleDisconnect || e.Reason==SessionSwitchReason.RemoteDisconnect;
-        ui.Post(_=>{if(!disposed){fonsLocked=locked;fonsMeter.Break();}},null);
+        ui.Post(_=>{if(!disposed){fonsLocked=locked;if(locked)ClearPage();fonsMeter.Break();}},null);
     }
     private void FonsPower(object sender,PowerModeChangedEventArgs e)
     {
